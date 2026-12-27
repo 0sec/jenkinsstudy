@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 # jenkins
+=======
+# gitlab
+>>>>>>> 05431c9 (初始化项目)
 
 
 
@@ -15,14 +19,22 @@ Already a pro? Just edit this README.md and make it your own. Want to make it ea
 
 ```
 cd existing_repo
+<<<<<<< HEAD
 git remote add origin http://localhost:8929/root/jenkins.git
+=======
+git remote add origin http://localhost:8929/root/gitlab.git
+>>>>>>> 05431c9 (初始化项目)
 git branch -M main
 git push -uf origin main
 ```
 
 ## Integrate with your tools
 
+<<<<<<< HEAD
 * [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
+=======
+* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
+>>>>>>> 05431c9 (初始化项目)
 
 ## Collaborate with your team
 
