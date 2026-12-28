@@ -1,105 +1,78 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 场景 02：容器制品——构建并推送 Harbor
 
+## 学习目标
 
+这一关在场景 01 的基础上增加容器制品发布：
 
-## Getting started
+- 认识 Dockerfile、构建上下文和镜像 tag；
+- 使用 Jenkins Credentials Binding 登录 Harbor；
+- 把构建结果推送到 `devsecops/learning-web`；
+- 理解为什么 tag 要包含 Jenkins 构建号和 Git commit。
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## 前置条件
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+- Jenkins Agent 有 Docker CLI，并且能连接 Docker daemon；
+- Agent 能访问 `harbor.devsecops.test`，并信任本地 Caddy CA；
+- Jenkins 中存在 `harbor-robot`（Username with password）；
+- Harbor Robot Account 至少拥有目标项目的 push 权限；
+- Jenkinsfile 路径为 `jenkins/07-capstone/52-learning-lab-scenarios/54-container-build-push/Jenkinsfile`。
 
-## Add your files
+本场景不需要 Kubernetes 权限，也不会修改 GitOps 清单。
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## 执行流程
 
+```text
+Checkout
+   ↓
+Prepare Image Reference：BUILD_NUMBER + Git SHA
+   ↓
+Docker build
+   ↓
+docker push Harbor
 ```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+
+运行完成后在 Harbor 中确认：
+
+```text
+devsecops/learning-web:<构建号>-<提交短 SHA>
 ```
 
-## Integrate with your tools
+不要用 `latest` 作为教学默认 tag，因为它不能表示唯一一次构建。
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+## 教师讲解：构建上下文
 
-## Collaborate with your team
+本场景使用：
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+```bash
+docker build \
+  --file devsecops-pipeline/sample-app/Dockerfile \
+  --tag harbor.devsecops.test/devsecops/learning-web:<tag> \
+  devsecops-pipeline/sample-app
+```
 
-## Test and Deploy
+最后的 `devsecops-pipeline/sample-app` 是构建上下文。Dockerfile 中的 `COPY index.html` 和 `COPY nginx.conf` 会从这个上下文根目录寻找文件。如果把仓库根目录 `.` 作为上下文，文件不在根目录，就会出现 `COPY failed`。
 
-Use the built-in continuous integration in GitLab.
+## 故障练习
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+1. 把构建命令最后的上下文改成 `.`，观察 `COPY failed`，再恢复为 `sample-app`。
+2. 使用没有 push 权限的 Harbor 凭据，区分 `docker login` 成功和 `docker push` 成功的差异。
+3. 把 `IMAGE_TAG` 改成 `latest`，讨论为什么生产发布不应依赖可变 tag。
+4. 临时修改 Dockerfile 的基础镜像地址，观察基础镜像拉取失败与应用文件错误的日志差异。
 
-***
+## 思考题与参考答案
 
-# Editing this README
+### 问题 1：为什么凭据不直接写在 `docker login` 命令中？
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+参考答案：明文凭据会进入 Jenkinsfile、Git 历史或进程参数。Credentials Binding 能在步骤中临时注入，并由 Jenkins 尝试掩码处理。
 
-## Suggestions for a good README
+### 问题 2：镜像 push 成功是否等于 Kubernetes 能拉取？
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+参考答案：不等于。集群节点还需要能解析和访问 Harbor，并配置正确的 `imagePullSecrets`；网络、证书、架构和仓库权限都可能导致 `ImagePullBackOff`。
 
-## Name
-Choose a self-explaining name for your project.
+### 问题 3：为什么场景 02 不直接部署？
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+参考答案：制品发布和集群部署是两个权限边界。先验证 Harbor 中有正确镜像，再在场景 03 练习直接部署，在场景 05 练习 GitOps 部署。
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+## 清理
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+根据 Harbor 的保留策略删除本场景产生的测试 tag。不要删除其他实验或生产镜像；清理前先确认 tag 是否被 Kubernetes 或 Argo CD 使用。
