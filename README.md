@@ -1,105 +1,191 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 31 企业案例：Jenkins 将 Maven 制品发布到 Nexus
 
+## 业务目标
 
+场景 24 只把 JAR 归档在 Jenkins 构建记录中。本案例继续向前一步：Jenkins 构建并测试 `devsecops-pipeline/java-app`，把 JAR 和 POM 发布到 Nexus Maven 仓库，再通过 Nexus 的 `maven-metadata.xml` 验证制品确实存在。
 
-## Getting started
-
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```text
+GitLab checkout
+  → Maven clean verify
+  → JUnit 报告
+  → 生成临时 Maven settings.xml
+  → deploy-file 发布 JAR + POM
+  → Nexus maven-metadata.xml 验证
+  → Jenkins 归档构建证据
 ```
 
-## Integrate with your tools
+本案例使用 `0.0.1-SNAPSHOT` 和 `maven-snapshots`，不把 SNAPSHOT 发布到 release 仓库。
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+## 与 Harbor 的区别
 
-## Collaborate with your team
+| 制品 | 典型内容 | 仓库 | 发布方式 |
+|---|---|---|---|
+| Maven 制品 | JAR、POM、sources、javadoc | Nexus Maven repository | `mvn deploy` 或 `deploy-file` |
+| 容器制品 | 镜像层、manifest、digest | Harbor/OCI Registry | `docker push`、Kaniko 或 BuildKit |
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+JAR 放到 Nexus 后，可以被其他 Maven 项目作为依赖使用；容器镜像放到 Harbor 后，Kubernetes 节点通过镜像拉取使用。两者都属于构建制品，但协议、版本规则、认证方式和验证方法不同。
 
-## Test and Deploy
+## 前置条件
 
-Use the built-in continuous integration in GitLab.
+### Nexus
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+准备一个 Maven hosted repository：
 
-***
+| 配置项 | 本案例值 |
+|---|---|
+| Nexus 地址 | `https://nexus.devsecops.test` |
+| 仓库 | `maven-snapshots` |
+| 发布目录 | `/repository/maven-snapshots/` |
+| 坐标 | `com.example.devsecops:java-app:0.0.1-SNAPSHOT` |
 
-# Editing this README
+如果你的 Nexus 使用不同域名或仓库名，修改 Jenkinsfile 中的 `NEXUS_BASE_URL`、`NEXUS_REPOSITORY` 和 `NEXUS_CA_CERT`。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+### Jenkins Agent
 
-## Suggestions for a good README
+Agent 需要：
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+- JDK 17；
+- Maven；
+- `curl`；
+- 能解析和访问 `nexus.devsecops.test`；
+- 操作系统 CA 和 Java truststore 都信任本地 Caddy/Nexus HTTPS 根证书。
 
-## Name
-Choose a self-explaining name for your project.
+仅仅让 `curl --cacert` 信任 CA 还不够，Maven 使用 JVM truststore。若出现 `PKIX path building failed`，应把根证书导入 Jenkins Agent 使用的 Java truststore，或为 Maven 配置受控的 truststore；不要使用 `-Dmaven.wagon.http.ssl.insecure=true` 绕过校验。
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+### Jenkins 凭据
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+创建：
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+| Credential ID | 类型 | 权限 |
+|---|---|---|
+| `nexus-maven` | Username with password | 只允许发布目标 Maven 仓库；不要授予 Nexus 管理员权限 |
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+Jenkinsfile 通过 `withCredentials` 注入 `NEXUS_USER` 和 `NEXUS_PASSWORD`。临时 `nexus-settings.xml` 只保存 `${env.NEXUS_USER}` 和 `${env.NEXUS_PASSWORD}` 引用，构建结束后删除；密码不能写进 Git。
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+## 配置 Jenkins 任务
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+任务选择 **Pipeline script from SCM**，Script Path 设置为：
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+```text
+jenkins/05-enterprise-cases/35-nexus-maven-publish/Jenkinsfile
+```
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+Jenkinsfile 使用 `linux` Agent 标签。如果你的 Agent 标签不同，改成实际标签，或删除 `label` 让 Jenkins 使用任意可用 Agent。
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+## 阶段讲解
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+### 1. Checkout 和 Preflight
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+除了检查 JDK、Maven、curl 和 CA 文件，还检查 `pom.xml` 中存在 `0.0.1-SNAPSHOT`。这能阻止“流水线以为发布的是 A 版本，实际 POM 却是 B 版本”的低级错误。
 
-## License
-For open source projects, say how it is licensed.
+### 2. Build and Test
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+```bash
+mvn -B -ntp clean verify
+```
+
+先完成编译和测试，再发布制品。Jenkins 的 `post { always }` 会收集 JUnit XML，即使测试失败也能查看报告。
+
+### 3. Prepare Maven Settings
+
+Maven 需要通过 `server.id` 找到凭据：
+
+```xml
+<server>
+  <id>nexus</id>
+  <username>${env.NEXUS_USER}</username>
+  <password>${env.NEXUS_PASSWORD}</password>
+</server>
+```
+
+这个 `id` 必须与 `deploy-file` 的 `-DrepositoryId=nexus` 一致。不要把用户名密码直接拼入仓库 URL，因为它们可能出现在日志、进程列表或错误信息中。
+
+### 4. Publish JAR and POM
+
+本案例调用固定版本的 Maven Deploy Plugin：
+
+```bash
+mvn org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
+  -Dfile=target/java-app-0.0.1-SNAPSHOT.jar \
+  -DpomFile=devsecops-pipeline/java-app/pom.xml \
+  -DrepositoryId=nexus \
+  -Durl=https://nexus.devsecops.test/repository/maven-snapshots/ \
+  -DgeneratePom=false
+```
+
+使用 `deploy-file` 的好处是本项目不需要为了教学而改写 `pom.xml` 的 `distributionManagement`。它会使用现有 POM 发布坐标和 JAR，并由 Nexus 维护 Maven metadata。
+
+### 5. Verify Nexus Component
+
+发布后，流水线通过下面的 URL 检查 Nexus metadata：
+
+```text
+https://nexus.devsecops.test/repository/maven-snapshots/
+  com/example/devsecops/java-app/0.0.1-SNAPSHOT/maven-metadata.xml
+```
+
+验证 metadata 比只看 `mvn` 返回成功更可靠，因为网络中断、权限错误或仓库路由错误可能导致“构建成功但制品没有进入目标仓库”。
+
+也可以在 Nexus UI 中按 GAV 搜索：
+
+```text
+Group:    com.example.devsecops
+Name:     java-app
+Version:  0.0.1-SNAPSHOT
+```
+
+## Snapshot 和 Release 规则
+
+| 类型 | 版本示例 | 仓库 | 特点 |
+|---|---|---|---|
+| Snapshot | `0.0.1-SNAPSHOT` | `maven-snapshots` | 可产生时间戳版本，适合开发验证 |
+| Release | `0.0.1` | `maven-releases` | 通常不可覆盖，适合正式发布 |
+
+正式 Release 不应直接复用本案例的 Snapshot 配置。需要先把项目版本改为非 `-SNAPSHOT`，再把目标仓库改成 `maven-releases`，并在发布前增加人工审批、变更单或版本检查。Nexus 中已经存在的 Release 通常不能覆盖，发布错误时应修正版本并重新发布，而不是反复覆盖同一版本。
+
+## 常见故障
+
+| 现象 | 可能原因 | 排查方向 |
+|---|---|---|
+| `401 Unauthorized` | 用户名密码错误或凭据 ID 错误 | Jenkins Credentials、Nexus 用户状态 |
+| `403 Forbidden` | 用户能登录但没有目标仓库发布权限 | Nexus role、repository privilege |
+| `PKIX path building failed` | JVM 不信任 HTTPS 根证书 | Java truststore 和 Agent CA 配置 |
+| `400 Repository version policy` | SNAPSHOT 推到 release 或反之 | 检查版本后缀和目标仓库 |
+| `409 Conflict` | Release 版本已经存在，仓库禁止覆盖 | 使用新版本或执行受控回滚 |
+| metadata 验证 404 | 仓库 URL、GAV 或版本错误 | Nexus UI、URL 编码、POM 坐标 |
+| JAR 成功但依赖方无法下载 | POM 未发布或依赖仓库不可达 | 检查 Nexus 中 POM 和代理仓库 |
+
+## 练习任务
+
+1. 把 `nexus-maven` 改成只读凭据，观察 401/403 发生在哪个阶段。
+2. 故意把 `NEXUS_REPOSITORY` 改成 `maven-releases`，保持 `0.0.1-SNAPSHOT`，观察 Nexus 的版本策略错误。
+3. 在 JAR 发布成功后临时改错验证 URL，理解“发布成功”和“验证成功”是两个门禁。
+4. 给项目增加 `sources` JAR，并扩展 `deploy-file` 参数，验证 Nexus 中是否出现多个 classifier。
+5. 把 `nexus-maven` 凭据从项目级权限改成仓库级最小权限，记录权限变化对流水线的影响。
+
+## 回滚与清理
+
+Snapshot 清理应使用 Nexus 的 Blob Store/Repository cleanup policy，避免 Jenkins 每次构建都调用删除接口。Release 不建议删除后重发同版本；应使用新版本或按组织审批流程处理。
+
+本案例只会在 Jenkins workspace 中生成临时 `nexus-settings.xml`，流水线结束会删除它；Jenkins 归档的 JAR、JUnit 和 Nexus metadata 则按构建保留策略管理。
+
+## 关联文件
+
+- `../28-gitlab-maven-ci/`：基础 Maven CI
+- `../29-docker-harbor/`：容器镜像发布 Harbor
+- `../../../devsecops-pipeline/java-app/`：本案例使用的 Java 项目
+- `../../../devsecops-overrides/nexus.compose.override.yml`：本地 Nexus 端口覆盖示例
+
+## 思考题与参考答案
+
+### 问题 1：为什么 Jenkins 归档 JAR 不能替代 Nexus？
+
+参考答案：Jenkins 归档服务于构建记录和短期追溯，不是面向 Maven 依赖解析的制品仓库。Nexus 提供 Maven 坐标、metadata、权限、代理、保留策略和统一下载入口。
+
+### 问题 2：为什么需要同时发布 JAR 和 POM？
+
+参考答案：JAR 是字节码制品，POM 描述坐标、依赖和元数据。只发布 JAR 会让下游 Maven 项目无法正确解析依赖关系。
+
+### 问题 3：为什么 Release 版本通常不能覆盖？
+
+参考答案：不可覆盖保证同一个版本坐标始终对应同一内容，便于审计、复现和回滚。开发阶段需要变化内容时使用新的 Snapshot 或新的 Release 版本。

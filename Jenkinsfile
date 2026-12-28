@@ -1,125 +1,152 @@
 pipeline {
-    agent any
-
-    tools {
-        // These names must exist under Jenkins -> Manage Jenkins -> Tools.
-        maven 'Maven 3.9.2'
+    agent {
+        label 'linux'
     }
 
     options {
-        skipStagesAfterUnstable()
+        skipDefaultCheckout(true)
         disableConcurrentBuilds()
-        timeout(time: 20, unit: 'MINUTES')
+        timestamps()
+        timeout(time: 30, unit: 'MINUTES')
     }
 
     environment {
-        HARBOR_REGISTRY = 'harbor.devsecops.test'
-        HARBOR_PROJECT = 'devsecops'
-        IMAGE_NAME = 'my-app'
-        K8S_NAMESPACE = 'namespace-k8s-lab'
-        K8S_MANIFEST = 'k8s/java-app-job.yaml'
+        APP_DIR = 'devsecops-pipeline/java-app'
+        GROUP_ID = 'com.example.devsecops'
+        ARTIFACT_ID = 'java-app'
+        MAVEN_VERSION = '0.0.1-SNAPSHOT'
 
-        // Jenkins credentials that must be created before the first run.
-        HARBOR_CREDENTIALS_ID = 'harbor-robot'
-        KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-learning-lab'
+        NEXUS_BASE_URL = 'https://nexus.devsecops.test/repository'
+        NEXUS_REPOSITORY = 'maven-snapshots'
+        NEXUS_SERVER_ID = 'nexus'
+        NEXUS_CREDENTIALS_ID = 'nexus-maven'
+        NEXUS_CA_CERT = '/usr/local/share/ca-certificates/devsecops-caddy-root.crt'
     }
 
     stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                checkout scm
+            }
+        }
+
+        stage('Preflight') {
+            steps {
+                sh '''
+                    set -eu
+                    test -f "$APP_DIR/pom.xml"
+                    test -f "$NEXUS_CA_CERT"
+                    command -v java >/dev/null
+                    command -v mvn >/dev/null
+                    command -v curl >/dev/null
+                    java -version
+                    mvn -version
+
+                    # 本案例固定发布 SNAPSHOT，避免把 SNAPSHOT 错推到 release 仓库。
+                    grep -F "<version>${MAVEN_VERSION}</version>" "$APP_DIR/pom.xml" >/dev/null
+                '''
+            }
+        }
+
         stage('Build and Test') {
             steps {
-                sh 'mvn -B -ntp clean verify'
-            }
-            post {
-                always {
-                    junit allowEmptyResults: false,
-                          testResults: 'target/surefire-reports/TEST-*.xml'
-                    archiveArtifacts artifacts: 'target/*.jar',
-                                     fingerprint: true
+                dir(env.APP_DIR) {
+                    sh 'mvn -B -ntp clean verify'
                 }
             }
         }
 
-        stage('Prepare Image') {
+        stage('Prepare Maven Settings') {
             steps {
                 script {
-                    def commit = env.GIT_COMMIT ?: 'manual'
-                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${commit.take(12)}"
-                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-                    env.K8S_JOB_NAME = "java-app-${env.BUILD_NUMBER}"
-                    echo "Image: ${env.IMAGE_REF}"
+                    // 只写入环境变量引用，不把 Nexus 用户名和密码写入文件或 Git。
+                    writeFile file: 'nexus-settings.xml', text: '''<?xml version="1.0" encoding="UTF-8"?>
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+  <servers>
+    <server>
+      <id>nexus</id>
+      <username>${env.NEXUS_USER}</username>
+      <password>${env.NEXUS_PASSWORD}</password>
+    </server>
+  </servers>
+</settings>
+'''
                 }
             }
         }
 
-        stage('Build and Push Image') {
+        stage('Publish JAR and POM to Nexus') {
             steps {
                 withCredentials([
                     usernamePassword(
-                        credentialsId: env.HARBOR_CREDENTIALS_ID,
-                        usernameVariable: 'HARBOR_USER',
-                        passwordVariable: 'HARBOR_PASSWORD'
+                        credentialsId: env.NEXUS_CREDENTIALS_ID,
+                        usernameVariable: 'NEXUS_USER',
+                        passwordVariable: 'NEXUS_PASSWORD'
                     )
                 ]) {
                     sh '''
                         set -eu
-                        printf '%s' "$HARBOR_PASSWORD" | docker login "$HARBOR_REGISTRY" \
-                            --username "$HARBOR_USER" \
-                            --password-stdin
-                        docker build --pull=false --tag "$IMAGE_REF" .
-                        docker push "$IMAGE_REF"
-                        docker logout "$HARBOR_REGISTRY" || true
+                        artifact_file="$APP_DIR/target/${ARTIFACT_ID}-${MAVEN_VERSION}.jar"
+                        test -f "$artifact_file"
+
+                        # deploy-file 同时发布 JAR 和现有 POM，不把秘密写入命令行参数。
+                        mvn -B -ntp \
+                            -s "$WORKSPACE/nexus-settings.xml" \
+                            org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
+                            -Dfile="$artifact_file" \
+                            -DpomFile="$APP_DIR/pom.xml" \
+                            -DrepositoryId="$NEXUS_SERVER_ID" \
+                            -Durl="$NEXUS_BASE_URL/$NEXUS_REPOSITORY/" \
+                            -DgeneratePom=false \
+                            -DretryFailedDeploymentCount=3
                     '''
                 }
             }
         }
 
-        stage('Deploy Kubernetes Job') {
+        stage('Verify Nexus Component') {
             steps {
-                withKubeConfig([
-                    credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
-                    namespace: env.K8S_NAMESPACE
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: env.NEXUS_CREDENTIALS_ID,
+                        usernameVariable: 'NEXUS_USER',
+                        passwordVariable: 'NEXUS_PASSWORD'
+                    )
                 ]) {
                     sh '''
                         set -eu
+                        group_path="$(printf '%s' "$GROUP_ID" | tr '.' '/')"
+                        metadata_url="$NEXUS_BASE_URL/$NEXUS_REPOSITORY/$group_path/$ARTIFACT_ID/$MAVEN_VERSION/maven-metadata.xml"
 
-                        command -v kubectl
-                        kubectl version --client=true
-                        test -f "$K8S_MANIFEST"
-                        test -n "$IMAGE_REF"
-                        test -n "$K8S_JOB_NAME"
+                        curl --fail --silent --show-error \
+                            --cacert "$NEXUS_CA_CERT" \
+                            --user "$NEXUS_USER:$NEXUS_PASSWORD" \
+                            "$metadata_url" \
+                            --output nexus-maven-metadata.xml
 
-                        sed \
-                            -e "s|__JOB_NAME__|$K8S_JOB_NAME|g" \
-                            -e "s|__K8S_NAMESPACE__|$K8S_NAMESPACE|g" \
-                            -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-                            "$K8S_MANIFEST" > rendered-job.yaml
-
-                        kubectl apply --dry-run=server -f rendered-job.yaml
-                        kubectl apply -f rendered-job.yaml
-
-                        if ! kubectl wait \
-                            --namespace "$K8S_NAMESPACE" \
-                            --for=condition=complete \
-                            "job/$K8S_JOB_NAME" \
-                            --timeout=180s; then
-                            kubectl describe job "$K8S_JOB_NAME" \
-                                --namespace "$K8S_NAMESPACE" || true
-                            kubectl get pods \
-                                --namespace "$K8S_NAMESPACE" \
-                                --selector="job-name=$K8S_JOB_NAME" \
-                                --output=wide || true
-                            kubectl logs \
-                                --namespace "$K8S_NAMESPACE" \
-                                "job/$K8S_JOB_NAME" || true
-                            exit 1
-                        fi
-
-                        kubectl logs \
-                            --namespace "$K8S_NAMESPACE" \
-                            "job/$K8S_JOB_NAME"
+                        test -s nexus-maven-metadata.xml
+                        grep -F "$MAVEN_VERSION" nexus-maven-metadata.xml >/dev/null
+                        printf 'Nexus repository: %s\nArtifact: %s:%s:%s\nMetadata: %s\n' \
+                            "$NEXUS_REPOSITORY" "$GROUP_ID" "$ARTIFACT_ID" "$MAVEN_VERSION" "$metadata_url" \
+                            > nexus-publish-info.txt
+                        cat nexus-publish-info.txt
                     '''
                 }
             }
+        }
+    }
+
+    post {
+        always {
+            junit allowEmptyResults: false,
+                  testResults: "${env.APP_DIR}/target/surefire-reports/TEST-*.xml"
+            archiveArtifacts artifacts: "${env.APP_DIR}/target/*.jar,nexus-maven-metadata.xml,nexus-publish-info.txt",
+                             allowEmptyArchive: true,
+                             fingerprint: true
+            sh 'rm -f "$WORKSPACE/nexus-settings.xml"'
         }
     }
 }
