@@ -1,125 +1,228 @@
 pipeline {
     agent any
 
-    tools {
-        // These names must exist under Jenkins -> Manage Jenkins -> Tools.
-        maven 'Maven 3.9.2'
+    options {
+        // Jenkinsfile 位于 jenkins/ 目录，显式 checkout 便于教学时看清工作区来源。
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timestamps()
+        timeout(time: 30, unit: 'MINUTES')
     }
 
-    options {
-        skipStagesAfterUnstable()
-        disableConcurrentBuilds()
-        timeout(time: 20, unit: 'MINUTES')
+    parameters {
+        string(
+            name: 'GIT_REF',
+            defaultValue: 'devsecops',
+            description: '需要回写 GitOps 清单的 Git 分支；必须与本次 SCM checkout 的分支一致'
+        )
+        string(
+            name: 'IMAGE_TAG',
+            defaultValue: '',
+            description: '镜像 tag；留空时使用 BUILD_NUMBER-提交短 SHA，禁止使用 latest'
+        )
+        booleanParam(
+            name: 'PUSH_GITOPS',
+            defaultValue: true,
+            description: '是否把不可变镜像 digest 写回 GitOps 清单并推送到 GitLab'
+        )
     }
 
     environment {
+        APP_DIR = 'devsecops-pipeline/sample-app'
+        MANIFEST_DIR = 'k8s/learning-lab/11-devops/sample-app'
+        GITOPS_FILE = 'k8s/learning-lab/11-devops/sample-app/deployment.yaml'
+
         HARBOR_REGISTRY = 'harbor.devsecops.test'
         HARBOR_PROJECT = 'devsecops'
-        IMAGE_NAME = 'my-app'
-        K8S_NAMESPACE = 'namespace-k8s-lab'
-        K8S_MANIFEST = 'k8s/java-app-job.yaml'
-
-        // Jenkins credentials that must be created before the first run.
+        IMAGE_NAME = 'learning-web'
         HARBOR_CREDENTIALS_ID = 'harbor-robot'
-        KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-learning-lab'
+        GITLAB_CREDENTIALS_ID = 'gitlab-https'
+
+        TRIVY_BIN = '/opt/trivy/trivy'
+        HARBOR_CA_CERT = '/usr/local/share/ca-certificates/devsecops-caddy-root.crt'
     }
 
     stages {
-        stage('Build and Test') {
+        stage('Checkout') {
             steps {
-                sh 'mvn -B -ntp clean verify'
-            }
-            post {
-                always {
-                    junit allowEmptyResults: false,
-                          testResults: 'target/surefire-reports/TEST-*.xml'
-                    archiveArtifacts artifacts: 'target/*.jar',
-                                     fingerprint: true
-                }
+                deleteDir()
+                checkout scm
             }
         }
 
-        stage('Prepare Image') {
+        stage('Preflight') {
             steps {
                 script {
-                    def commit = env.GIT_COMMIT ?: 'manual'
-                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${commit.take(12)}"
-                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-                    env.K8S_JOB_NAME = "java-app-${env.BUILD_NUMBER}"
-                    echo "Image: ${env.IMAGE_REF}"
+                    env.TARGET_GIT_REF = params.GIT_REF?.trim()
+                    if (!env.TARGET_GIT_REF || !(env.TARGET_GIT_REF ==~ /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/)) {
+                        error('GIT_REF 为空或包含不允许的字符。')
+                    }
+                }
+                sh '''
+                    set -eu
+                    test -d "$APP_DIR"
+                    test -f "$APP_DIR/Dockerfile"
+                    test -f "$MANIFEST_DIR/deployment.yaml"
+                    test -f "$MANIFEST_DIR/service.yaml"
+                    test -f "$GITOPS_FILE"
+                    for command_name in git docker kubectl curl sed; do
+                        command -v "$command_name" >/dev/null || {
+                            echo "缺少命令: $command_name" >&2
+                            exit 1
+                        }
+                    done
+                    test -x "$TRIVY_BIN"
+                    test -f "$HARBOR_CA_CERT"
+                    git rev-parse --verify HEAD >/dev/null
+                    echo "Commit: $(git rev-parse --short=12 HEAD)"
+                    docker version --format '{{.Client.Version}}'
+                    kubectl version --client=true
+                    "$TRIVY_BIN" --version
+                '''
+            }
+        }
+
+        stage('Validate and Security Scan') {
+            steps {
+                sh '''
+                    set -eu
+                    kubectl kustomize "$MANIFEST_DIR" > rendered-kustomization.yaml
+                    test -s rendered-kustomization.yaml
+                    "$TRIVY_BIN" fs \
+                        --scanners vuln,misconfig,secret \
+                        --severity HIGH,CRITICAL \
+                        --exit-code 1 \
+                        --no-progress \
+                        "$APP_DIR"
+                    "$TRIVY_BIN" config \
+                        --severity HIGH,CRITICAL \
+                        --exit-code 1 \
+                        --no-progress \
+                        "$MANIFEST_DIR"
+                '''
+            }
+        }
+
+        stage('Prepare Image Reference') {
+            steps {
+                script {
+                    def commit = sh(returnStdout: true, script: 'git rev-parse --short=12 HEAD').trim()
+                    def requestedTag = params.IMAGE_TAG?.trim()
+                    def imageTag = requestedTag ?: "${env.BUILD_NUMBER}-${commit}"
+                    if (!(imageTag ==~ /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/)) {
+                        error('IMAGE_TAG 只能包含字母、数字、点、下划线和连字符，且不能以分隔符开头。')
+                    }
+                    env.IMAGE_TAG = imageTag
+                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${imageTag}"
+                    currentBuild.description = env.IMAGE_REF
                 }
             }
         }
 
         stage('Build and Push Image') {
             steps {
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: env.HARBOR_CREDENTIALS_ID,
-                        usernameVariable: 'HARBOR_USER',
-                        passwordVariable: 'HARBOR_PASSWORD'
-                    )
-                ]) {
+                withCredentials([usernamePassword(
+                    credentialsId: env.HARBOR_CREDENTIALS_ID,
+                    usernameVariable: 'HARBOR_USER',
+                    passwordVariable: 'HARBOR_PASSWORD'
+                )]) {
                     sh '''
                         set -eu
                         printf '%s' "$HARBOR_PASSWORD" | docker login "$HARBOR_REGISTRY" \
-                            --username "$HARBOR_USER" \
-                            --password-stdin
-                        docker build --pull=false --tag "$IMAGE_REF" .
+                            --username "$HARBOR_USER" --password-stdin
+                        docker build --pull=false --file "$APP_DIR/Dockerfile" \
+                            --tag "$IMAGE_REF" "$APP_DIR"
+                        docker image inspect "$IMAGE_REF" >/dev/null
                         docker push "$IMAGE_REF"
-                        docker logout "$HARBOR_REGISTRY" || true
                     '''
                 }
             }
         }
 
-        stage('Deploy Kubernetes Job') {
+        stage('Resolve Immutable Digest') {
             steps {
-                withKubeConfig([
-                    credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
-                    namespace: env.K8S_NAMESPACE
-                ]) {
+                withCredentials([usernamePassword(
+                    credentialsId: env.HARBOR_CREDENTIALS_ID,
+                    usernameVariable: 'HARBOR_USER',
+                    passwordVariable: 'HARBOR_PASSWORD'
+                )]) {
                     sh '''
                         set -eu
-
-                        command -v kubectl
-                        kubectl version --client=true
-                        test -f "$K8S_MANIFEST"
-                        test -n "$IMAGE_REF"
-                        test -n "$K8S_JOB_NAME"
-
-                        sed \
-                            -e "s|__JOB_NAME__|$K8S_JOB_NAME|g" \
-                            -e "s|__K8S_NAMESPACE__|$K8S_NAMESPACE|g" \
-                            -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-                            "$K8S_MANIFEST" > rendered-job.yaml
-
-                        kubectl apply --dry-run=server -f rendered-job.yaml
-                        kubectl apply -f rendered-job.yaml
-
-                        if ! kubectl wait \
-                            --namespace "$K8S_NAMESPACE" \
-                            --for=condition=complete \
-                            "job/$K8S_JOB_NAME" \
-                            --timeout=180s; then
-                            kubectl describe job "$K8S_JOB_NAME" \
-                                --namespace "$K8S_NAMESPACE" || true
-                            kubectl get pods \
-                                --namespace "$K8S_NAMESPACE" \
-                                --selector="job-name=$K8S_JOB_NAME" \
-                                --output=wide || true
-                            kubectl logs \
-                                --namespace "$K8S_NAMESPACE" \
-                                "job/$K8S_JOB_NAME" || true
-                            exit 1
-                        fi
-
-                        kubectl logs \
-                            --namespace "$K8S_NAMESPACE" \
-                            "job/$K8S_JOB_NAME"
+                        headers_file="$(mktemp)"
+                        trap 'rm -f "$headers_file"' EXIT
+                        curl --fail --silent --show-error --cacert "$HARBOR_CA_CERT" \
+                            --user "$HARBOR_USER:$HARBOR_PASSWORD" --request HEAD \
+                            --dump-header "$headers_file" \
+                            "https://${HARBOR_REGISTRY}/v2/${HARBOR_PROJECT}/${IMAGE_NAME}/manifests/${IMAGE_TAG}" \
+                            --header 'Accept: application/vnd.docker.distribution.manifest.v2+json'
+                        digest="$(awk 'BEGIN { IGNORECASE=1 } tolower($1) == "docker-content-digest:" { sub(/\r$/, "", $2); print $2 }' "$headers_file" | tail -n 1)"
+                        case "$digest" in sha256:*) ;; *) echo "Harbor 没有返回合法 digest: $digest" >&2; exit 1 ;; esac
+                        printf '%s/%s/%s@%s\n' "$HARBOR_REGISTRY" "$HARBOR_PROJECT" "$IMAGE_NAME" "$digest" > .image-reference
                     '''
                 }
             }
+        }
+
+        stage('Validate GitOps Image') {
+            steps {
+                sh '''
+                    set -eu
+                    image_reference="$(cat .image-reference)"
+                    rendered_dir="$(mktemp -d)"
+                    trap 'rm -rf "$rendered_dir"' EXIT
+                    sed -E "s#^([[:space:]]*image:[[:space:]]*).*$#\\1${image_reference}#" \
+                        "$GITOPS_FILE" > "$rendered_dir/deployment.yaml"
+                    cp "$MANIFEST_DIR/service.yaml" "$rendered_dir/service.yaml"
+                    cp "$MANIFEST_DIR/kustomization.yaml" "$rendered_dir/kustomization.yaml"
+                    kubectl kustomize "$rendered_dir" > rendered-gitops.yaml
+                    grep -F "$image_reference" rendered-gitops.yaml >/dev/null
+                '''
+            }
+        }
+
+        stage('Commit GitOps Image') {
+            when {
+                expression {
+                    return params.PUSH_GITOPS
+                }
+            }
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: env.GITLAB_CREDENTIALS_ID,
+                    usernameVariable: 'GIT_USER',
+                    passwordVariable: 'GIT_TOKEN'
+                )]) {
+                    sh '''
+                        set -eu
+                        image_reference="$(cat .image-reference)"
+                        sed -E -i "s#^([[:space:]]*image:[[:space:]]*).*$#\\1${image_reference}#" "$GITOPS_FILE"
+                        git config user.name 'jenkins-devsecops'
+                        git config user.email 'jenkins-devsecops@example.com'
+                        git add "$GITOPS_FILE"
+                        if git diff --cached --quiet; then exit 0; fi
+                        git commit -m "ci: update ${IMAGE_NAME} image to ${IMAGE_TAG} digest"
+                        auth="$(printf '%s:%s' "$GIT_USER" "$GIT_TOKEN" | base64 | tr -d '\\n')"
+                        git -c "http.extraheader=Authorization: Basic $auth" \
+                            push origin "HEAD:refs/heads/${TARGET_GIT_REF}"
+                    '''
+                }
+            }
+        }
+
+        stage('GitOps Handoff') {
+            steps {
+                script {
+                    echo "已生成不可变镜像引用: ${readFile('.image-reference').trim()}"
+                    echo '后续由 Argo CD 负责 Kubernetes 同步与健康检查。'
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'command -v docker >/dev/null 2>&1 && docker logout "$HARBOR_REGISTRY" >/dev/null 2>&1 || true'
+            archiveArtifacts artifacts: '.image-reference', allowEmptyArchive: true, fingerprint: true
         }
     }
 }
