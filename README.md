@@ -1,105 +1,59 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 28 GitOps 与 Argo CD 发布企业案例
 
+## 架构目标
 
+Jenkins 负责 CI：构建、测试、扫描、推送镜像、生成不可变 digest 并更新 GitOps 仓库；Argo CD 负责 CD：监听 GitOps 仓库、同步 Kubernetes、报告 Health/Sync 状态。Jenkins 不直接持有生产集群管理员权限。
 
-## Getting started
+## 推荐流程
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```text
+源码提交
+  -> Jenkins 构建/扫描
+  -> Harbor 推送
+  -> 获取 sha256 digest
+  -> 更新 GitOps Deployment
+  -> Git 评审/合并
+  -> Argo CD 同步
+  -> Kubernetes rollout/health
 ```
 
-## Integrate with your tools
+## Jenkins 只修改受控内容
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+流水线只应更新目标 Deployment 的镜像字段、版本或受控参数，不要直接重写整份生产清单。更新前执行 YAML/Kustomize 渲染验证，更新后检查 Git diff，避免误改 Namespace、Service、RBAC 或 NetworkPolicy。
 
-## Collaborate with your team
+## 不可变发布
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+Tag 用于人阅读，digest 用于实际部署：
 
-## Test and Deploy
+```text
+harbor.example/devsecops/learning-web@sha256:<digest>
+```
 
-Use the built-in continuous integration in GitLab.
+同一 digest 在 dev、test、prod 晋级，不能每个环境重新构建一次，否则无法证明测试的正是生产运行的制品。
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## 安全与审计
 
-***
+- GitOps 仓库开启分支保护、代码评审和提交签名/审计策略。
+- Jenkins 使用 GitLab 最小权限 Token，只能推送指定分支或创建 Merge Request。
+- Argo CD 使用最小权限 ServiceAccount，并限制可管理的 Project/Namespace。
+- 生产发布记录 Git Commit、镜像 digest、审批人、同步时间和健康结果。
 
-# Editing this README
+## 失败与回滚
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+Argo CD 同步失败时保留应用事件、Pod 日志、Health 状态和 Git Commit；回滚可以恢复上一 Git 提交或上一镜像 digest。回滚后仍要执行 rollout 和业务健康检查。
 
-## Suggestions for a good README
+## 练习任务
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+先使用 `PUSH_GITOPS=false` 验证构建和 digest，再在测试分支更新 Deployment 镜像字段，观察 Argo CD 同步和回滚；最后模拟非法 YAML，验证 Jenkins 在提交前阻断。
 
-## Name
-Choose a self-explaining name for your project.
+## 关联文件
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+- `Jenkinsfile`
+- `../../07-capstone/52-learning-lab-scenarios/57-gitops-argocd/`
+- `../../../DEVSECOPS-FULL-RUNBOOK.md`
+- `../../../k8s/learning-lab/11-devops/argocd/`
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+## 官方资料
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- https://www.jenkins.io/doc/book/pipeline/jenkinsfile/
+- https://www.jenkins.io/doc/book/pipeline/shared-libraries/
