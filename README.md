@@ -1,105 +1,53 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 10 Credentials 凭据管理
 
+## 凭据的正确模型
 
+凭据应存储在 Jenkins Credentials 中，Jenkinsfile 只引用 `credentialsId`。常见类型包括 Secret Text、Username with password、SSH Username with private key、Secret File 和证书。
 
-## Getting started
+## 推荐写法
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```groovy
+withCredentials([usernamePassword(
+    credentialsId: 'harbor-robot',
+    usernameVariable: 'HARBOR_USER',
+    passwordVariable: 'HARBOR_PASSWORD'
+)]) {
+    sh '''
+        set +x
+        printf '%s' "$HARBOR_PASSWORD" | docker login harbor.example \
+            --username "$HARBOR_USER" --password-stdin
+    '''
+}
 ```
 
-## Integrate with your tools
+凭据在闭包范围内临时注入，使用后应尽快离开作用域。Jenkins 会尝试遮蔽日志中的 Secret，但遮蔽不是绝对防泄露机制，脚本不能主动打印、写入制品或上传日志。
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+## 凭据范围
 
-## Collaborate with your team
+优先使用 Folder/Job 级凭据，只有确实需要全局复用时才放到 Controller 全局凭据域。凭据权限应与 Job、Folder、用户组和 Agent 权限一起设计。
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+## 高风险错误
 
-## Test and Deploy
+- 把密码写进 Jenkinsfile、Shell、Dockerfile、镜像标签或 Git URL。
+- 使用 Groovy 双引号插入 Secret：`sh "curl -u ${PASSWORD} ..."`。
+- 在 `set -x` 或 PowerShell 命令回显中暴露凭据。
+- 让不可信 PR 使用生产凭据。
+- 把 Secret File 放在公共工作区并在构建结束后不清理。
+- 以管理员 Token 访问 GitLab、Harbor 或 Kubernetes。
 
-Use the built-in continuous integration in GitLab.
+## 企业落地
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+GitLab、Harbor、DefectDojo、云平台和 Kubernetes 分别使用独立凭据；每个凭据配置过期、轮换、责任人、用途和审计记录。生产凭据最好由外部 Secret Manager 或短期 Token 提供。
 
-***
+## 练习任务
 
-# Editing this README
+1. 创建一个 Secret Text，使用 `withCredentials` 读取但不打印。
+2. 创建 Harbor robot 账号，只授予项目级 push 权限。
+3. 检查构建日志、归档制品和工作区，确认没有 Secret。
+4. 轮换凭据，验证流水线不需要修改 Jenkinsfile。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+## 官方资料
 
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- https://www.jenkins.io/doc/book/security/credentials/
+- https://www.jenkins.io/doc/book/pipeline/jenkinsfile/#handling-credentials
+- https://www.jenkins.io/doc/pipeline/steps/credentials-binding/
