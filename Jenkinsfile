@@ -1,125 +1,82 @@
 pipeline {
-    agent any
-
-    tools {
-        // These names must exist under Jenkins -> Manage Jenkins -> Tools.
-        maven 'Maven 3.9.2'
+    agent {
+        label 'linux-docker'
     }
-
     options {
-        skipStagesAfterUnstable()
+        skipDefaultCheckout(true)
+        timestamps()
+        timeout(time: 60, unit: 'MINUTES')
         disableConcurrentBuilds()
-        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '10'))
     }
-
+    parameters {
+        choice(name: 'DEPLOY_ENV', choices: ['dev', 'test', 'prod'], description: '部署环境')
+        booleanParam(name: 'RUN_SECURITY_SCAN', defaultValue: true, description: '执行安全扫描')
+    }
     environment {
-        HARBOR_REGISTRY = 'harbor.devsecops.test'
-        HARBOR_PROJECT = 'devsecops'
-        IMAGE_NAME = 'my-app'
-        K8S_NAMESPACE = 'namespace-k8s-lab'
-        K8S_MANIFEST = 'k8s/java-app-job.yaml'
-
-        // Jenkins credentials that must be created before the first run.
-        HARBOR_CREDENTIALS_ID = 'harbor-robot'
-        KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-learning-lab'
+        APP_NAME = 'payment-api'
+        IMAGE_REPO = 'harbor.devsecops.test/devsecops/payment-api'
+        IMAGE_TAG = "${BUILD_NUMBER}"
     }
-
     stages {
-        stage('Build and Test') {
+        stage('Checkout') {
             steps {
-                sh 'mvn -B -ntp clean verify'
+                deleteDir();
+                checkout scm
+            }
+        }
+        stage('Build') {
+            steps {
+                sh 'mvn -B clean package -DskipTests'
+            }
+        }
+        stage('Test') {
+            steps {
+                sh 'mvn -B test'
             }
             post {
                 always {
-                    junit allowEmptyResults: false,
-                          testResults: 'target/surefire-reports/TEST-*.xml'
-                    archiveArtifacts artifacts: 'target/*.jar',
-                                     fingerprint: true
+                    junit testResults: '**/target/surefire-reports/*.xml', allowEmptyResults: true
                 }
             }
         }
-
-        stage('Prepare Image') {
-            steps {
-                script {
-                    def commit = env.GIT_COMMIT ?: 'manual'
-                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${commit.take(12)}"
-                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-                    env.K8S_JOB_NAME = "java-app-${env.BUILD_NUMBER}"
-                    echo "Image: ${env.IMAGE_REF}"
+        stage('Security Scan') {
+            when {
+                expression {
+                    return params.RUN_SECURITY_SCAN
                 }
+            }
+            steps {
+                sh 'trivy fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --exit-code 1 --no-progress .'
             }
         }
-
-        stage('Build and Push Image') {
+        stage('Package Evidence') {
             steps {
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: env.HARBOR_CREDENTIALS_ID,
-                        usernameVariable: 'HARBOR_USER',
-                        passwordVariable: 'HARBOR_PASSWORD'
-                    )
-                ]) {
-                    sh '''
-                        set -eu
-                        printf '%s' "$HARBOR_PASSWORD" | docker login "$HARBOR_REGISTRY" \
-                            --username "$HARBOR_USER" \
-                            --password-stdin
-                        docker build --pull=false --tag "$IMAGE_REF" .
-                        docker push "$IMAGE_REF"
-                        docker logout "$HARBOR_REGISTRY" || true
-                    '''
-                }
+                archiveArtifacts artifacts: '**/target/*.jar', allowEmptyArchive: true, fingerprint: true
             }
         }
-
-        stage('Deploy Kubernetes Job') {
-            steps {
-                withKubeConfig([
-                    credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
-                    namespace: env.K8S_NAMESPACE
-                ]) {
-                    sh '''
-                        set -eu
-
-                        command -v kubectl
-                        kubectl version --client=true
-                        test -f "$K8S_MANIFEST"
-                        test -n "$IMAGE_REF"
-                        test -n "$K8S_JOB_NAME"
-
-                        sed \
-                            -e "s|__JOB_NAME__|$K8S_JOB_NAME|g" \
-                            -e "s|__K8S_NAMESPACE__|$K8S_NAMESPACE|g" \
-                            -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-                            "$K8S_MANIFEST" > rendered-job.yaml
-
-                        kubectl apply --dry-run=server -f rendered-job.yaml
-                        kubectl apply -f rendered-job.yaml
-
-                        if ! kubectl wait \
-                            --namespace "$K8S_NAMESPACE" \
-                            --for=condition=complete \
-                            "job/$K8S_JOB_NAME" \
-                            --timeout=180s; then
-                            kubectl describe job "$K8S_JOB_NAME" \
-                                --namespace "$K8S_NAMESPACE" || true
-                            kubectl get pods \
-                                --namespace "$K8S_NAMESPACE" \
-                                --selector="job-name=$K8S_JOB_NAME" \
-                                --output=wide || true
-                            kubectl logs \
-                                --namespace "$K8S_NAMESPACE" \
-                                "job/$K8S_JOB_NAME" || true
-                            exit 1
-                        fi
-
-                        kubectl logs \
-                            --namespace "$K8S_NAMESPACE" \
-                            "job/$K8S_JOB_NAME"
-                    '''
+        stage('Production Approval') {
+            when {
+                expression {
+                    return params.DEPLOY_ENV == 'prod'
                 }
             }
+            input {
+                message '确认发布生产环境？'
+                ok '确认发布'
+                submitter 'release-manager'
+            }
+            steps {
+                echo '生产审批已通过。'
+            }
+        }
+    }
+    post {
+        always {
+            echo "流水线状态：${currentBuild.currentResult}"
+        }
+        cleanup {
+            cleanWs()
         }
     }
 }

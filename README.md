@@ -1,105 +1,74 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 22 企业级完整流水线
 
+## 适用场景
 
+本模块把前面基础语法组合成一条面向企业应用的 DevSecOps 流水线，适合 Java 服务、容器化应用和 Kubernetes 发布。它不是“复制后直接上线”的固定模板，而是展示阶段边界、凭据边界、证据边界和发布边界。
 
-## Getting started
+## 推荐阶段
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```text
+Checkout
+  -> Preflight
+  -> Build
+  -> Unit Test
+  -> SAST/SCA/Secret/IaC Scan
+  -> Package and Archive
+  -> Build Image
+  -> Push Harbor
+  -> Resolve Immutable Digest
+  -> GitOps Commit or Approval
+  -> Deploy/Argo CD Handoff
+  -> Rollout and Health Check
 ```
 
-## Integrate with your tools
+## 每个阶段的职责
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+| 阶段 | 重点控制 | 证据 |
+|---|---|---|
+| Checkout | 固定分支和 Commit | Commit SHA |
+| Preflight | 工具、证书、目录、权限 | 版本输出 |
+| Build/Test | 可重复构建和测试结果 | JUnit、Jar |
+| Security Scan | 门禁和例外 | Trivy/SAST 报告 |
+| Image | 不可变 Tag/Digest | 镜像摘要 |
+| GitOps/Deploy | 审批、最小权限、环境隔离 | Git Commit、发布记录 |
+| Verify | Pod Ready、探针、回滚 | rollout、事件、日志 |
 
-## Collaborate with your team
+## 关键设计
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+- `skipDefaultCheckout(true)` 后显式控制源码来源。
+- 使用 `withCredentials`，不把密码写进 Shell 或 Groovy 插值。
+- 先扫描后发布，生产使用不可变 digest 而非 `latest`。
+- GitOps 模式下 Jenkins 更新配置仓库，Argo CD 负责同步；直接部署时 Jenkins 只使用目标 Namespace 的最小权限。
+- 所有发布记录应包含变更单、Commit、镜像 digest、扫描结果、审批人和回滚动作。
 
-## Test and Deploy
+## 上线前必须替换
 
-Use the built-in continuous integration in GitLab.
+- Agent 标签：`linux-docker`、`security-scanner`、`kubernetes-cli`。
+- Credentials ID：`gitlab-https`、`harbor-robot`、`kubeconfig-test`、`kubeconfig-prod`。
+- GitLab、Harbor、Jenkins、Kubernetes API 地址和私有 CA。
+- Maven/JDK/Trivy/kubectl/Docker 工具路径。
+- 生产审批组、通知渠道、发布窗口和回滚策略。
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## 常见失败点
 
-***
+- Jenkins Agent 没有 Docker、kubectl、Trivy 或 CA 证书。
+- Harbor 只返回 Tag，没有正确解析 digest。
+- 扫描报告没有归档，失败后无法复核门禁结果。
+- Jenkins 直接使用 cluster-admin，导致 CI 凭据成为集群高权限入口。
+- GitOps 更新和应用发布混在一个权限边界中，无法进行职责分离。
 
-# Editing this README
+## 练习任务
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+先只运行 Checkout/Preflight，再接入测试和安全扫描；之后接入 Harbor 测试项目，最后用 dev Namespace 验证发布和回滚。每一步都保存日志、报告和镜像元数据。
 
-## Suggestions for a good README
+## 关联文件
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+- `Jenkinsfile`
+- `../../07-capstone/52-learning-lab-scenarios/Jenkinsfile`
+- `../../DEVSECOPS-FULL-RUNBOOK.md`
 
-## Name
-Choose a self-explaining name for your project.
+## 官方资料
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- https://www.jenkins.io/doc/book/pipeline/jenkinsfile/
+- https://www.jenkins.io/doc/book/pipeline/docker/
+- https://www.jenkins.io/doc/book/pipeline/shared-libraries/
