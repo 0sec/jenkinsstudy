@@ -1,105 +1,54 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 30 多环境发布与生产审批企业案例
 
+## 目标
 
+建立从开发、测试到生产的晋级流程：同一份已验证制品逐级发布，生产操作需要人工审批、变更记录和可验证回滚，而不是每个环境重新构建一份镜像。
 
-## Getting started
+## 推荐模型
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```text
+Build once
+  -> Scan once
+  -> dev 自动发布
+  -> test 集成/冒烟测试
+  -> 变更评审和人工审批
+  -> prod 发布
+  -> 健康检查和监控确认
 ```
 
-## Integrate with your tools
+| 环境 | 触发 | 控制 |
+|---|---|---|
+| dev | 提交后自动 | 快速验证、基础扫描 |
+| test | 主干或手动 | 集成测试、冒烟、数据检查 |
+| prod | 人工审批 | 变更窗口、双人复核、回滚方案 |
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+## 制品晋级
 
-## Collaborate with your team
+`IMAGE_REF` 应是同一个不可变 digest，环境配置通过 ConfigMap、Secret、Helm values 或 GitOps overlay 区分。不要在 prod 阶段重新执行不一致的构建，也不要允许用户随意输入未扫描的镜像地址。
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+## 审批内容
 
-## Test and Deploy
+审批人应能看到：应用和环境、Commit、镜像 digest、漏洞门禁、测试结果、变更单、发布窗口、影响范围、监控指标和回滚命令。`input` 的 `submitter` 只能限制审批组，真正权限还需要 Jenkins RBAC 和生产凭据隔离。
 
-Use the built-in continuous integration in GitLab.
+## 回滚策略
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+- 直接 Kubernetes 发布：`kubectl rollout undo`，随后检查 Ready 和业务健康。
+- GitOps 发布：恢复上一 Git Commit 或镜像 digest，等待 Argo CD 同步。
+- 数据库变更：提前设计向后兼容和反向迁移，不要只准备应用回滚。
+- 回滚结束后输出事件、日志、影响范围和复盘改进项。
 
-***
+## 练习任务
 
-# Editing this README
+分别发布 dev/test/prod，验证 prod 不能跳过审批；使用错误镜像触发 rollout 失败，保存事件并回滚到上一 digest，最后补充发布审计记录。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+## 关联文件
 
-## Suggestions for a good README
+- `Jenkinsfile`
+- `../../04-cicd-capabilities/23-enterprise-pipeline/`
+- `../30-kubernetes-direct-deploy/`
+- `../32-gitops-argocd/`
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+## 官方资料
 
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- https://www.jenkins.io/doc/book/pipeline/syntax/#input
+- https://www.jenkins.io/doc/book/pipeline/running-pipelines/
