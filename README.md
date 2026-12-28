@@ -1,105 +1,79 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 41 安全案例：Secret、SCA、SAST、IaC 综合门禁
 
+## 为什么要拆成多个门禁
 
+安全风险不是一个扫描器能覆盖的：
 
-## Getting started
-
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```text
+Secret/Token 泄露  →  凭据立即轮换
+SCA              →  第三方依赖和 CVE
+SAST             →  源代码安全缺陷
+IaC              →  Kubernetes/基础设施错误配置
 ```
 
-## Integrate with your tools
+本案例使用 Declarative Pipeline 的 `parallel` 同时执行四类检查，任一门禁失败，流水线整体失败；即使某类失败，其他报告也尽量生成并归档。
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+## 前置条件
 
-## Collaborate with your team
+`security-scanner` Agent 需要：
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+- `/opt/gitleaks/gitleaks`；
+- `/opt/trivy/trivy` 及更新的漏洞数据库；
+- `/opt/semgrep/semgrep` 和受控 Java 规则目录；
+- Maven、kubectl；
+- Script Path：`jenkins/05-enterprise-cases/45-security-composite-gate/Jenkinsfile`。
 
-## Test and Deploy
+## 四类门禁对比
 
-Use the built-in continuous integration in GitLab.
+| 门禁 | 检查对象 | 典型发现 | 失败处理 |
+|---|---|---|---|
+| Secret | 工作区、Git 历史、配置 | Token、密码、私钥 | 立即阻断并轮换 |
+| SCA | 直接/传递依赖 | CVE、过期组件 | 升级、替换或限时风险接受 |
+| SAST | 源代码 | 注入、SSRF、越权模式 | 修复代码或限时例外 |
+| IaC | Docker/K8s/Terraform 等配置 | privileged、latest、缺少限制 | 修清单或更新策略例外 |
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## 企业门禁分层
 
-***
+### MR 阶段
 
-# Editing this README
+运行快速 Secret、SAST 和依赖检查，不访问生产凭据。报告回写 MR，减少合并后才发现问题。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+### 主干阶段
 
-## Suggestions for a good README
+运行完整 SCA、SAST、IaC、镜像扫描和 SBOM 生成。高危问题阻断制品发布。
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+### Release 阶段
 
-## Name
-Choose a self-explaining name for your project.
+验证制品 digest、SBOM、签名、漏洞豁免期限和审批证据。不能只因为主干构建成功就自动认为可以发布生产。
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+### 集群阶段
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+使用 Kyverno/OPA/Gatekeeper 和镜像签名准入再次校验。Jenkins 扫描不能替代集群 Admission。
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+## 故障练习
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+1. 仅制造假 Secret，观察 Secret Gate 失败但其他报告是否仍生成。
+2. 引入旧版 Maven 依赖，观察 SCA 失败。
+3. 加入危险 Java 代码，观察 SAST 失败。
+4. 在 Deployment 中启用 privileged，观察 IaC 失败。
+5. 设计一个有责任人和到期时间的风险接受记录，验证只对单条规则生效，不关闭整个扫描器。
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+## 常见误区
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+- 把所有扫描串行放在最后，反馈慢且报告不完整；
+- 只扫描源码不扫描最终镜像和 IaC；
+- 发现 Secret 后只删文件、不轮换凭据；
+- 用 `--exit-code 0` 永久关闭门禁；
+- 把扫描报告归档到公开位置，导致报告本身泄露信息；
+- 允许不可信 MR 使用生产凭据或 Docker Socket；
+- 没有漏洞例外到期时间，导致临时例外永久化。
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+## 思考题与参考答案
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+### 问题 1：为什么 Secret 扫描失败应优先于一般漏洞修复？
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+参考答案：Secret 可能立即被利用，影响通常不止当前代码；必须先吊销/轮换并评估访问日志，再处理代码和历史清理。
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+### 问题 2：四类扫描都通过是否一定安全？
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+参考答案：不一定。扫描存在漏报，业务逻辑、运行时配置、权限模型、供应链完整性和真实流量仍需测试、评审、准入和监控。
