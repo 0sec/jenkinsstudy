@@ -1,125 +1,81 @@
 pipeline {
     agent any
 
-    tools {
-        // These names must exist under Jenkins -> Manage Jenkins -> Tools.
-        maven 'Maven 3.9.2'
-    }
-
     options {
-        skipStagesAfterUnstable()
+        skipDefaultCheckout(true)
         disableConcurrentBuilds()
-        timeout(time: 20, unit: 'MINUTES')
+        timestamps()
+        timeout(time: 15, unit: 'MINUTES')
     }
 
     environment {
-        HARBOR_REGISTRY = 'harbor.devsecops.test'
-        HARBOR_PROJECT = 'devsecops'
-        IMAGE_NAME = 'my-app'
-        K8S_NAMESPACE = 'namespace-k8s-lab'
-        K8S_MANIFEST = 'k8s/java-app-job.yaml'
-
-        // Jenkins credentials that must be created before the first run.
-        HARBOR_CREDENTIALS_ID = 'harbor-robot'
-        KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-learning-lab'
+        APP_DIR = 'devsecops-pipeline/sample-app'
+        MANIFEST_DIR = 'k8s/learning-lab/11-devops/sample-app'
+        TRIVY_BIN = '/opt/trivy/trivy'
     }
 
     stages {
-        stage('Build and Test') {
+        stage('Checkout') {
             steps {
-                sh 'mvn -B -ntp clean verify'
-            }
-            post {
-                always {
-                    junit allowEmptyResults: false,
-                          testResults: 'target/surefire-reports/TEST-*.xml'
-                    archiveArtifacts artifacts: 'target/*.jar',
-                                     fingerprint: true
-                }
+                deleteDir()
+                checkout scm
             }
         }
 
-        stage('Prepare Image') {
+        stage('Preflight') {
             steps {
-                script {
-                    def commit = env.GIT_COMMIT ?: 'manual'
-                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${commit.take(12)}"
-                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-                    env.K8S_JOB_NAME = "java-app-${env.BUILD_NUMBER}"
-                    echo "Image: ${env.IMAGE_REF}"
-                }
+                sh '''
+                    set -eu
+                    test -d "$APP_DIR"
+                    test -d "$MANIFEST_DIR"
+                    test -x "$TRIVY_BIN"
+                    "$TRIVY_BIN" --version
+                '''
             }
         }
 
-        stage('Build and Push Image') {
+        stage('Security Scan Gate') {
             steps {
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: env.HARBOR_CREDENTIALS_ID,
-                        usernameVariable: 'HARBOR_USER',
-                        passwordVariable: 'HARBOR_PASSWORD'
-                    )
-                ]) {
-                    sh '''
-                        set -eu
-                        printf '%s' "$HARBOR_PASSWORD" | docker login "$HARBOR_REGISTRY" \
-                            --username "$HARBOR_USER" \
-                            --password-stdin
-                        docker build --pull=false --tag "$IMAGE_REF" .
-                        docker push "$IMAGE_REF"
-                        docker logout "$HARBOR_REGISTRY" || true
-                    '''
-                }
+                sh '''
+                    set +e
+
+                    "$TRIVY_BIN" fs \
+                        --scanners vuln,misconfig,secret \
+                        --severity HIGH,CRITICAL \
+                        --format table \
+                        --output trivy-fs.txt \
+                        --exit-code 1 \
+                        --no-progress \
+                        "$APP_DIR"
+                    fs_status=$?
+
+                    "$TRIVY_BIN" config \
+                        --severity HIGH,CRITICAL \
+                        --format table \
+                        --output trivy-kubernetes.txt \
+                        --exit-code 1 \
+                        --no-progress \
+                        "$MANIFEST_DIR"
+                    config_status=$?
+
+                    set -e
+                    echo "Trivy filesystem status: $fs_status"
+                    echo "Trivy Kubernetes config status: $config_status"
+
+                    if [ "$fs_status" -ne 0 ] || [ "$config_status" -ne 0 ]; then
+                        echo '安全门禁失败：存在 HIGH/CRITICAL 发现，或扫描器执行失败。' >&2
+                        exit 1
+                    fi
+                '''
             }
         }
+    }
 
-        stage('Deploy Kubernetes Job') {
-            steps {
-                withKubeConfig([
-                    credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
-                    namespace: env.K8S_NAMESPACE
-                ]) {
-                    sh '''
-                        set -eu
-
-                        command -v kubectl
-                        kubectl version --client=true
-                        test -f "$K8S_MANIFEST"
-                        test -n "$IMAGE_REF"
-                        test -n "$K8S_JOB_NAME"
-
-                        sed \
-                            -e "s|__JOB_NAME__|$K8S_JOB_NAME|g" \
-                            -e "s|__K8S_NAMESPACE__|$K8S_NAMESPACE|g" \
-                            -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-                            "$K8S_MANIFEST" > rendered-job.yaml
-
-                        kubectl apply --dry-run=server -f rendered-job.yaml
-                        kubectl apply -f rendered-job.yaml
-
-                        if ! kubectl wait \
-                            --namespace "$K8S_NAMESPACE" \
-                            --for=condition=complete \
-                            "job/$K8S_JOB_NAME" \
-                            --timeout=180s; then
-                            kubectl describe job "$K8S_JOB_NAME" \
-                                --namespace "$K8S_NAMESPACE" || true
-                            kubectl get pods \
-                                --namespace "$K8S_NAMESPACE" \
-                                --selector="job-name=$K8S_JOB_NAME" \
-                                --output=wide || true
-                            kubectl logs \
-                                --namespace "$K8S_NAMESPACE" \
-                                "job/$K8S_JOB_NAME" || true
-                            exit 1
-                        fi
-
-                        kubectl logs \
-                            --namespace "$K8S_NAMESPACE" \
-                            "job/$K8S_JOB_NAME"
-                    '''
-                }
-            }
+    post {
+        always {
+            archiveArtifacts artifacts: 'trivy-*.txt',
+                             allowEmptyArchive: true,
+                             fingerprint: true
         }
     }
 }
