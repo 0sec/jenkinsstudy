@@ -1,79 +1,114 @@
 pipeline {
-    agent any
-
-    tools {
-        // These names must exist under Jenkins -> Manage Jenkins -> Tools.
-        maven 'Maven 3.9.2'
+    agent {
+        label 'kubernetes-cli'
     }
 
     options {
-        skipStagesAfterUnstable()
+        timestamps()
         disableConcurrentBuilds()
         timeout(time: 20, unit: 'MINUTES')
     }
 
-    environment {
-        HARBOR_REGISTRY = 'harbor.devsecops.test'
-        HARBOR_PROJECT = 'devsecops'
-        IMAGE_NAME = 'my-app'
-        K8S_NAMESPACE = 'namespace-k8s-lab'
-        K8S_MANIFEST = 'k8s/java-app-job.yaml'
+    parameters {
+        string(
+            name: 'IMAGE_REF',
+            defaultValue: 'harbor.devsecops.test/devsecops/learning-web:rollback-demo',
+            description: '待发布镜像；教学时可以故意填写不存在的镜像触发失败'
+        )
+        booleanParam(
+            name: 'AUTO_ROLLBACK',
+            defaultValue: true,
+            description: 'rollout 失败后是否自动执行 kubectl rollout undo'
+        )
+    }
 
-        // Jenkins credentials that must be created before the first run.
-        HARBOR_CREDENTIALS_ID = 'harbor-robot'
-        KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-learning-lab'
+    environment {
+        KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-test'
+        K8S_NAMESPACE = 'namespace-k8s-lab'
+        DEPLOYMENT_NAME = 'sample-app-web'
+        CONTAINER_NAME = 'web'
     }
 
     stages {
-        stage('Build and Test') {
-            steps {
-                sh 'mvn -B -ntp clean verify'
-            }
-            post {
-                always {
-                    junit allowEmptyResults: false,
-                          testResults: 'target/surefire-reports/TEST-*.xml'
-                    archiveArtifacts artifacts: 'target/*.jar',
-                                     fingerprint: true
-                }
-            }
-        }
-
-        stage('Prepare Image') {
+        stage('Preflight') {
             steps {
                 script {
-                    def commit = env.GIT_COMMIT ?: 'manual'
-                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${commit.take(12)}"
-                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-                    env.K8S_JOB_NAME = "java-app-${env.BUILD_NUMBER}"
-                    echo "Image: ${env.IMAGE_REF}"
+                    if (!params.IMAGE_REF?.trim() || params.IMAGE_REF.contains('latest')) {
+                        error('IMAGE_REF 不能为空，也不允许使用 latest。')
+                    }
                 }
             }
         }
 
-        stage('Build and Push Image') {
+        stage('Deploy Candidate') {
             steps {
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: env.HARBOR_CREDENTIALS_ID,
-                        usernameVariable: 'HARBOR_USER',
-                        passwordVariable: 'HARBOR_PASSWORD'
-                    )
-                ]) {
-                    sh '''
-                        set -eu
-                        printf '%s' "$HARBOR_PASSWORD" | docker login "$HARBOR_REGISTRY" \
-                            --username "$HARBOR_USER" \
-                            --password-stdin
-                        docker build --pull=false --tag "$IMAGE_REF" .
-                        docker push "$IMAGE_REF"
-                        docker logout "$HARBOR_REGISTRY" || true
-                    '''
+                script {
+                    def autoRollback = params.AUTO_ROLLBACK
+                    withKubeConfig([
+                        credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
+                        namespace: env.K8S_NAMESPACE
+                    ]) {
+                        try {
+                            sh '''
+                                set -eu
+                                kubectl get deployment "$DEPLOYMENT_NAME" --namespace "$K8S_NAMESPACE" >/dev/null
+                                kubectl get deployment "$DEPLOYMENT_NAME" \
+                                    --namespace "$K8S_NAMESPACE" \
+                                    -o jsonpath='{.spec.template.spec.containers[?(@.name=="web")].image}' \
+                                    > previous-image.txt
+                                echo "Previous image: $(cat previous-image.txt)"
+
+                                kubectl set image \
+                                    "deployment/$DEPLOYMENT_NAME" \
+                                    "$CONTAINER_NAME=$IMAGE_REF" \
+                                    --namespace "$K8S_NAMESPACE"
+                                kubectl annotate deployment "$DEPLOYMENT_NAME" \
+                                    --namespace "$K8S_NAMESPACE" \
+                                    "kubernetes.io/change-cause=Jenkins build ${BUILD_NUMBER}: ${IMAGE_REF}" \
+                                    --overwrite
+
+                                kubectl rollout status \
+                                    "deployment/$DEPLOYMENT_NAME" \
+                                    --namespace "$K8S_NAMESPACE" \
+                                    --timeout=120s
+                            '''
+                        } catch (failure) {
+                            echo "Candidate rollout failed: ${failure}"
+                            sh '''
+                                kubectl describe deployment "$DEPLOYMENT_NAME" --namespace "$K8S_NAMESPACE" || true
+                                kubectl get pods --namespace "$K8S_NAMESPACE" \
+                                    --selector="app.kubernetes.io/name=sample-app-web" --output=wide || true
+                                kubectl get events --namespace "$K8S_NAMESPACE" \
+                                    --sort-by=.lastTimestamp | tail -n 60 || true
+                                kubectl logs --namespace "$K8S_NAMESPACE" \
+                                    --selector="app.kubernetes.io/name=sample-app-web" \
+                                    --all-containers=true || true
+                            '''
+
+                            if (autoRollback) {
+                                echo '开始自动回滚到上一个 Deployment revision。'
+                                sh '''
+                                    set -eu
+                                    kubectl rollout undo \
+                                        "deployment/$DEPLOYMENT_NAME" \
+                                        --namespace "$K8S_NAMESPACE"
+                                    kubectl rollout status \
+                                        "deployment/$DEPLOYMENT_NAME" \
+                                        --namespace "$K8S_NAMESPACE" \
+                                        --timeout=120s
+                                '''
+                                echo '自动回滚完成，但本次构建仍标记为失败，需要人工复盘。'
+                            } else {
+                                echo 'AUTO_ROLLBACK=false：保留失败版本，等待人工处理。'
+                            }
+                            throw failure
+                        }
+                    }
                 }
             }
         }
 
-        stage('Deploy Kubernetes Job') {
+        stage('Verify Stable State') {
             steps {
                 withKubeConfig([
                     credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
@@ -81,45 +116,19 @@ pipeline {
                 ]) {
                     sh '''
                         set -eu
-
-                        command -v kubectl
-                        kubectl version --client=true
-                        test -f "$K8S_MANIFEST"
-                        test -n "$IMAGE_REF"
-                        test -n "$K8S_JOB_NAME"
-
-                        sed \
-                            -e "s|__JOB_NAME__|$K8S_JOB_NAME|g" \
-                            -e "s|__K8S_NAMESPACE__|$K8S_NAMESPACE|g" \
-                            -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-                            "$K8S_MANIFEST" > rendered-job.yaml
-
-                        kubectl apply --dry-run=server -f rendered-job.yaml
-                        kubectl apply -f rendered-job.yaml
-
-                        if ! kubectl wait \
+                        kubectl rollout history "deployment/$DEPLOYMENT_NAME" --namespace "$K8S_NAMESPACE"
+                        kubectl get deployment,pods,service \
                             --namespace "$K8S_NAMESPACE" \
-                            --for=condition=complete \
-                            "job/$K8S_JOB_NAME" \
-                            --timeout=180s; then
-                            kubectl describe job "$K8S_JOB_NAME" \
-                                --namespace "$K8S_NAMESPACE" || true
-                            kubectl get pods \
-                                --namespace "$K8S_NAMESPACE" \
-                                --selector="job-name=$K8S_JOB_NAME" \
-                                --output=wide || true
-                            kubectl logs \
-                                --namespace "$K8S_NAMESPACE" \
-                                "job/$K8S_JOB_NAME" || true
-                            exit 1
-                        fi
-
-                        kubectl logs \
-                            --namespace "$K8S_NAMESPACE" \
-                            "job/$K8S_JOB_NAME"
+                            --selector="app.kubernetes.io/name=sample-app-web"
                     '''
                 }
             }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: 'previous-image.txt', allowEmptyArchive: true, fingerprint: true
         }
     }
 }
