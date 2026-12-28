@@ -1,105 +1,50 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 21 DevSecOps 安全门禁
 
+## 门禁不是“把所有漏洞都阻断”
 
+安全门禁的目标是把可接受风险、不可接受风险和需要人工评审的风险区分开，并让结果可追溯。门禁应结合漏洞严重性、可利用性、资产暴露面、是否在 CISA KEV、修复 SLA、误报和风险接受记录决定最终动作。
 
-## Getting started
+## 推荐扫描层次
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```text
+源码/依赖：SAST、SCA、Secret Scan
+构建配置：Dockerfile、IaC、Kubernetes misconfiguration
+镜像：OS/语言包漏洞、恶意文件、签名和来源
+部署前：DAST、API 测试、策略校验
+运行期：镜像漂移、配置变化、告警和漏洞复测
 ```
 
-## Integrate with your tools
+## 阻断策略示例
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+| 检查 | 开发分支 | 主干 | 生产发布 |
+|---|---|---|---|
+| Critical 漏洞 | 阻断 | 阻断 | 阻断 |
+| High 漏洞 | 告警/按例外 | 通常阻断 | 阻断 |
+| Medium | 记录 | SLA 跟踪 | 结合风险接受 |
+| Secret 泄露 | 立即阻断 | 立即阻断 | 立即阻断 |
+| 错误配置 | 视策略 | 阻断高危 | 阻断高危 |
 
-## Collaborate with your team
+## Jenkins 实现
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+扫描命令使用明确的 `--exit-code`，并在 `post { always }` 中归档 JSON/HTML/TXT 报告。阻断与报告入库要分离：Jenkins 负责执行门禁，DefectDojo/Jira 负责生命周期、责任人、SLA、风险接受和复测闭环。
 
-## Test and Deploy
+## 误报与例外
 
-Use the built-in continuous integration in GitLab.
+例外必须记录规则 ID、原因、影响范围、责任人、审批人、过期时间和补偿控制。不要在 Jenkinsfile 里永久添加 `|| true` 或把扫描结果直接忽略。
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## 企业落地检查表
 
-***
+- 扫描器运行在隔离的 `security-scanner` Agent。
+- PR 不获得生产凭据和生产 kubeconfig。
+- 报告包含 Commit SHA、镜像 Tag/Digest、扫描器版本和规则版本。
+- 门禁结果能关联到业务系统、资产、负责人和整改单。
+- 失败后仍能查看报告，且有复测和关闭条件。
 
-# Editing this README
+## 练习任务
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+让 Trivy filesystem/config 扫描分别输出报告，构造 HIGH/CRITICAL 结果，比较阻断、UNSTABLE 和风险接受三种处理方式。
 
-## Suggestions for a good README
+## 官方资料
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- https://www.jenkins.io/doc/book/pipeline/jenkinsfile/
+- https://www.jenkins.io/doc/book/pipeline/pipeline-best-practices/
