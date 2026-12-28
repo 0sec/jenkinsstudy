@@ -1,52 +1,48 @@
 pipeline {
     agent any
 
-    tools {
-        // These names must exist under Jenkins -> Manage Jenkins -> Tools.
-        maven 'Maven 3.9.2'
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timestamps()
+        timeout(time: 30, unit: 'MINUTES')
     }
 
-    options {
-        skipStagesAfterUnstable()
-        disableConcurrentBuilds()
-        timeout(time: 20, unit: 'MINUTES')
+    parameters {
+        string(name: 'IMAGE_TAG', defaultValue: '', description: '留空时使用 BUILD_NUMBER-提交短 SHA')
     }
 
     environment {
+        APP_DIR = 'devsecops-pipeline/sample-app'
+        MANIFEST_DIR = 'k8s/learning-lab/11-devops/sample-app'
         HARBOR_REGISTRY = 'harbor.devsecops.test'
         HARBOR_PROJECT = 'devsecops'
-        IMAGE_NAME = 'my-app'
-        K8S_NAMESPACE = 'namespace-k8s-lab'
-        K8S_MANIFEST = 'k8s/java-app-job.yaml'
-
-        // Jenkins credentials that must be created before the first run.
+        IMAGE_NAME = 'learning-web'
         HARBOR_CREDENTIALS_ID = 'harbor-robot'
         KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-learning-lab'
+        K8S_NAMESPACE = 'namespace-k8s-lab'
+        DEPLOYMENT_NAME = 'sample-app-web'
     }
 
     stages {
-        stage('Build and Test') {
+        stage('Checkout') {
             steps {
-                sh 'mvn -B -ntp clean verify'
-            }
-            post {
-                always {
-                    junit allowEmptyResults: false,
-                          testResults: 'target/surefire-reports/TEST-*.xml'
-                    archiveArtifacts artifacts: 'target/*.jar',
-                                     fingerprint: true
-                }
+                deleteDir()
+                checkout scm
             }
         }
 
-        stage('Prepare Image') {
+        stage('Prepare Image Reference') {
             steps {
                 script {
-                    def commit = env.GIT_COMMIT ?: 'manual'
-                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${commit.take(12)}"
-                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-                    env.K8S_JOB_NAME = "java-app-${env.BUILD_NUMBER}"
-                    echo "Image: ${env.IMAGE_REF}"
+                    def commit = sh(returnStdout: true, script: 'git rev-parse --short=12 HEAD').trim()
+                    def requestedTag = params.IMAGE_TAG?.trim()
+                    def imageTag = requestedTag ?: "${env.BUILD_NUMBER}-${commit}"
+                    if (!(imageTag ==~ /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/)) {
+                        error('IMAGE_TAG 格式不合法。')
+                    }
+                    env.IMAGE_TAG = imageTag
+                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${imageTag}"
                 }
             }
         }
@@ -65,15 +61,17 @@ pipeline {
                         printf '%s' "$HARBOR_PASSWORD" | docker login "$HARBOR_REGISTRY" \
                             --username "$HARBOR_USER" \
                             --password-stdin
-                        docker build --pull=false --tag "$IMAGE_REF" .
+                        docker build --pull=false \
+                            --file "$APP_DIR/Dockerfile" \
+                            --tag "$IMAGE_REF" \
+                            "$APP_DIR"
                         docker push "$IMAGE_REF"
-                        docker logout "$HARBOR_REGISTRY" || true
                     '''
                 }
             }
         }
 
-        stage('Deploy Kubernetes Job') {
+        stage('Deploy and Verify') {
             steps {
                 withKubeConfig([
                     credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
@@ -81,45 +79,48 @@ pipeline {
                 ]) {
                     sh '''
                         set -eu
+                        command -v kubectl >/dev/null
 
-                        command -v kubectl
-                        kubectl version --client=true
-                        test -f "$K8S_MANIFEST"
-                        test -n "$IMAGE_REF"
-                        test -n "$K8S_JOB_NAME"
+                        rendered_dir="$(mktemp -d)"
+                        trap 'rm -rf "$rendered_dir"' EXIT
+                        cp "$MANIFEST_DIR/service.yaml" "$rendered_dir/service.yaml"
+                        cp "$MANIFEST_DIR/kustomization.yaml" "$rendered_dir/kustomization.yaml"
+                        sed -E "s#^([[:space:]]*image:[[:space:]]*).*$#\\1${IMAGE_REF}#" \
+                            "$MANIFEST_DIR/deployment.yaml" > "$rendered_dir/deployment.yaml"
 
-                        sed \
-                            -e "s|__JOB_NAME__|$K8S_JOB_NAME|g" \
-                            -e "s|__K8S_NAMESPACE__|$K8S_NAMESPACE|g" \
-                            -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-                            "$K8S_MANIFEST" > rendered-job.yaml
+                        kubectl kustomize "$rendered_dir" > rendered.yaml
+                        kubectl apply --dry-run=server -f rendered.yaml
+                        kubectl apply -f rendered.yaml
 
-                        kubectl apply --dry-run=server -f rendered-job.yaml
-                        kubectl apply -f rendered-job.yaml
-
-                        if ! kubectl wait \
+                        if ! kubectl rollout status \
+                            "deployment/$DEPLOYMENT_NAME" \
                             --namespace "$K8S_NAMESPACE" \
-                            --for=condition=complete \
-                            "job/$K8S_JOB_NAME" \
                             --timeout=180s; then
-                            kubectl describe job "$K8S_JOB_NAME" \
+                            kubectl describe "deployment/$DEPLOYMENT_NAME" \
                                 --namespace "$K8S_NAMESPACE" || true
                             kubectl get pods \
                                 --namespace "$K8S_NAMESPACE" \
-                                --selector="job-name=$K8S_JOB_NAME" \
+                                --selector="app.kubernetes.io/name=sample-app-web" \
                                 --output=wide || true
                             kubectl logs \
                                 --namespace "$K8S_NAMESPACE" \
-                                "job/$K8S_JOB_NAME" || true
+                                --selector="app.kubernetes.io/name=sample-app-web" \
+                                --all-containers=true || true
                             exit 1
                         fi
 
-                        kubectl logs \
+                        kubectl get deployment,pods,service \
                             --namespace "$K8S_NAMESPACE" \
-                            "job/$K8S_JOB_NAME"
+                            --selector="app.kubernetes.io/name=sample-app-web"
                     '''
                 }
             }
+        }
+    }
+
+    post {
+        always {
+            sh 'command -v docker >/dev/null 2>&1 && docker logout "$HARBOR_REGISTRY" >/dev/null 2>&1 || true'
         }
     }
 }
