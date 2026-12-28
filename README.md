@@ -1,105 +1,53 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 06 Windows Jenkinsfile
 
+## 为什么需要单独学习
 
+Windows Agent 的命令解释器、路径、权限、凭据注入和进程管理方式与 Linux 不同。Jenkinsfile 仍然是同一套 Pipeline DSL，但执行命令通常使用 `bat` 或 `powershell`。
 
-## Getting started
+## 基本写法
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```groovy
+pipeline {
+    agent { label 'windows' }
+    stages {
+        stage('Check') {
+            steps {
+                bat 'java -version'
+                powershell '$PSVersionTable.PSVersion'
+            }
+        }
+    }
+}
 ```
 
-## Integrate with your tools
+## `bat` 与 `powershell`
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+| Step | 特点 | 适用场景 |
+|---|---|---|
+| `bat` | 调用 `cmd.exe`，兼容传统批处理 | Maven、MSBuild、老项目脚本 |
+| `powershell` | PowerShell 语法和对象管道 | Windows 管理、JSON、文件和网络操作 |
+| `pwsh` | PowerShell 7 | 跨平台 PowerShell |
 
-## Collaborate with your team
+## Windows Agent 注意事项
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+- Jenkins 服务账号的 PATH、JAVA_HOME 和用户桌面环境可能不同。
+- 统一使用 `WORKSPACE`、`BUILD_NUMBER` 等 Jenkins 环境变量，不要写死用户目录。
+- 路径优先使用 `Join-Path`，避免混用 `/` 和 `\`。
+- 构建前确认 Java、Git、Maven、Docker、扫描器的版本。
+- 不要用管理员账号运行所有构建；需要特权时单独配置标签和服务账号。
 
-## Test and Deploy
+## 错误处理
 
-Use the built-in continuous integration in GitLab.
+PowerShell 脚本建议设置 `$ErrorActionPreference = 'Stop'`，并明确返回非零退出码；否则某些非终止错误可能不会让 Jenkins Stage 失败。
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## 练习任务
 
-***
+1. 用 `bat` 和 `powershell` 分别输出 Java 版本。
+2. 读取 `BUILD_NUMBER` 并生成一个构建目录。
+3. 让 PowerShell 命令失败，观察 Jenkins 对退出码的处理。
+4. 使用 `withCredentials` 注入凭据后验证日志中没有明文。
 
-# Editing this README
+## 官方资料
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- https://www.jenkins.io/doc/book/pipeline/syntax/
+- https://www.jenkins.io/doc/pipeline/steps/workflow-durable-task-step/
