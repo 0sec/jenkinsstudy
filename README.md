@@ -1,105 +1,55 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 37 安全案例：Token、密钥和 Secret 泄露门禁
 
+## 防护目标
 
+阻止以下内容进入 Git、构建上下文或制品：
 
-## Getting started
+- GitLab、Harbor、云平台和数据库 Token；
+- PEM 私钥、SSH 私钥、证书私钥；
+- JWT、Basic Auth、Webhook Secret；
+- `.env`、配置文件和脚本中的密码；
+- 高熵字符串和已知 Secret 格式。
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## 工具分工
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+| 工具 | 作用 |
+|---|---|
+| Gitleaks | Git 历史和工作区 Secret 检测，报告使用 `--redact` |
+| Trivy secret scanner | 文件系统中的 Secret 规则补充检查 |
+| GitLab Secret Detection | SCM 侧早期反馈，不能替代 Jenkins 门禁 |
 
-## Add your files
+## 前置条件
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+- `security-scanner` Agent 安装 `/opt/gitleaks/gitleaks` 和 `/opt/trivy/trivy`；
+- Script Path：`jenkins/05-enterprise-cases/41-secret-leak-gate/Jenkinsfile`；
+- 不要在练习中使用真实 Secret。需要测试时使用专门的假值，并确保不提交到共享分支。
 
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
-```
+## 为什么两种扫描都要保留
 
-## Integrate with your tools
+不同扫描器的规则、Git 历史覆盖范围和误报处理不同。Gitleaks 适合 Git 历史和高熵规则，Trivy 可作为文件系统扫描补充。发现泄露后不能只删除当前文件：如果 Secret 已进入 Git 历史，必须立即吊销/轮换真实凭据，再清理历史。
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+## 故障练习
 
-## Collaborate with your team
+1. 在临时分支加入假 Token，确认两个报告都能生成。
+2. 把假 Token 放入已删除文件的 Git 历史，观察 `--source .` 的检测差异。
+3. 让扫描报告包含敏感文本，讨论为什么必须使用脱敏报告和最小归档权限。
+4. 设计误报例外：规则、文件路径、责任人、过期时间和评审记录必须齐全，不能全局关闭扫描。
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+## 发生真实泄露时的处置顺序
 
-## Test and Deploy
+1. 立即吊销或轮换 Secret；
+2. 确认访问日志和影响范围；
+3. 阻断当前构建和发布；
+4. 清理 Git 历史并通知相关仓库使用者；
+5. 记录事件、根因和预防措施；
+6. 恢复流水线前验证新凭据和扫描规则。
 
-Use the built-in continuous integration in GitLab.
+## 思考题
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+### 问题 1：为什么删除文件后还必须轮换 Token？
 
-***
+参考答案：Secret 可能已经进入 Git 历史、Jenkins workspace、日志、缓存或制品，删除当前文件不能撤销已发生的暴露。
 
-# Editing this README
+### 问题 2：为什么报告要脱敏？
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+参考答案：扫描报告本身也可能成为 Secret 的传播渠道；归档报告应限制访问并尽量只保留位置、规则和摘要。
