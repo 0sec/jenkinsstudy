@@ -1,105 +1,48 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 04 Agent 执行节点
 
+## Controller 与 Agent
 
+Jenkins Controller 负责保存配置、调度构建、解析 Pipeline 和展示结果；Agent 负责真正执行 `sh`、`bat`、编译、测试、扫描和部署命令。生产环境应尽量避免在 Controller 上执行构建，通常将 Controller 执行器设置为 0，把能力放到专用 Agent。
 
-## Getting started
+## 常见 Agent 写法
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```groovy
+agent any
+agent { label 'linux' }
+agent { label 'windows' }
+agent none
 ```
 
-## Integrate with your tools
+`agent none` 表示 Pipeline 不默认分配节点，必须在每个 Stage 中单独指定 Agent。适合不同阶段使用不同操作系统或不同安全边界的场景。
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+## Agent 标签设计
 
-## Collaborate with your team
+推荐按能力而不是按机器名打标签：
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+| 标签 | 用途 | 典型工具 |
+|---|---|---|
+| `linux` | 通用构建 | Git、JDK、Maven |
+| `windows` | Windows 编译 | PowerShell、MSBuild |
+| `security-scanner` | 安全扫描 | Trivy、Semgrep、SCA |
+| `kubernetes-cli` | 集群操作 | kubectl、helm |
+| `linux-docker` | 镜像构建 | Docker/BuildKit |
 
-## Test and Deploy
+## 工作区与安全
 
-Use the built-in continuous integration in GitLab.
+每个 Agent 都有工作区和执行器。构建结束要清理敏感文件；不同信任级别的代码不要复用同一高权限 Agent；PR 构建不要挂载宿主机 Docker Socket，也不要直接获得生产 kubeconfig。
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## 常见问题
 
-***
+- 找不到 Agent：检查标签是否拼写一致、节点是否在线、执行器是否有空闲。
+- 命令找不到：Jenkins 服务账号的 PATH 可能与交互式用户不同。
+- Windows 和 Linux 命令混用：Windows 使用 `bat`/`powershell`，Linux 使用 `sh`。
+- Agent 无法连接 Controller：检查 Java、网络、WebSocket/Inbound Agent 配置和证书。
 
-# Editing this README
+## 练习任务
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+分别用 `linux`、`windows`、`security-scanner` 标签运行本目录 Jenkinsfile，记录节点、工作区、工具版本和权限差异。
 
-## Suggestions for a good README
+## 官方资料
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- https://www.jenkins.io/doc/book/using/using-agents/
+- https://www.jenkins.io/doc/book/pipeline/docker/
