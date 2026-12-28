@@ -1,105 +1,73 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 36 企业案例：发布后健康检查与成功/失败通知
 
+## 业务目标
 
+部署完成不是发布完成。发布必须经过三层确认：
 
-## Getting started
-
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```text
+kubectl apply/set image 接受对象
+        ↓
+Deployment rollout Ready
+        ↓
+Service HTTP 健康检查通过
+        ↓
+保存状态和 Events → 通知成功/失败
 ```
 
-## Integrate with your tools
+本案例使用 `kubectl port-forward service` 从 Jenkins Agent 访问实验 Service，并把健康响应、资源状态和 Events 归档。
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+## 前置条件
 
-## Collaborate with your team
+- `kubernetes-cli` Agent 有 kubectl 和 curl；
+- Jenkins 有 `kubeconfig-test`，只能访问测试 Namespace；
+- Namespace 中存在 `sample-app-web` Deployment 和 Service；
+- 如需真实邮件通知，安装 Email Extension Plugin 并配置 Jenkins SMTP；
+- Script Path：`jenkins/05-enterprise-cases/40-healthcheck-notification/Jenkinsfile`。
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+`NOTIFY_EMAIL` 留空时仍会在 Jenkins 日志输出通知事件，不依赖邮件插件即可学习健康检查流程。
 
-## Test and Deploy
+## 健康检查层次
 
-Use the built-in continuous integration in GitLab.
+| 层次 | 检查内容 | 失败说明 |
+|---|---|---|
+| 对象层 | Deployment/Service 能查询 | kubeconfig、RBAC 或对象名错误 |
+| 发布层 | `rollout status` | Pod 未 Ready、镜像拉取失败、探针失败 |
+| 网络层 | Service port-forward | Service selector、EndpointSlice、网络问题 |
+| 应用层 | HTTP `HEALTH_PATH` 返回 2xx | 应用进程、路由、依赖或配置异常 |
+| 证据层 | 状态、Events、响应归档 | 用于排障、审计和通知 |
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## 通知最佳实践
 
-***
+成功和失败通知至少包含：
 
-# Editing this README
+- Job 名称和构建号；
+- Build URL；
+- Git Commit/分支/MR 或 Tag；
+- 环境和镜像 tag/digest；
+- 健康检查路径和失败阶段；
+- 归档证据链接；
+- 责任团队和下一步动作。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+通知正文不能包含 Token、密码、完整环境变量或未经脱敏的敏感日志。生产中可以把 `emailext` 替换或补充为 Teams/Slack/企业微信/工单 API，但通知凭据必须通过 Jenkins Credentials 注入。
 
-## Suggestions for a good README
+## 故障练习
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+1. 使用不存在的镜像，观察 rollout 失败和 failure 通知。
+2. 把 `HEALTH_PATH` 改成不存在的路径，观察 Pod Ready 但应用健康检查失败。
+3. 修改 Service selector，观察 EndpointSlice 为空和 port-forward 失败。
+4. 配置一个测试邮箱，比较 success 和 failure 邮件内容。
+5. 把健康检查接入 Prometheus 错误率或延迟查询，讨论为什么 HTTP 200 仍可能不是深度健康。
 
-## Name
-Choose a self-explaining name for your project.
+## 思考题与参考答案
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+### 问题 1：为什么 rollout Ready 还不够？
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+参考答案：readinessProbe 只能说明 Kubernetes 认为 Pod 可以接流量；业务路由、依赖服务、权限、数据和真实用户路径仍可能失败，所以还需要 Service/HTTP 或业务冒烟检查。
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+### 问题 2：为什么失败通知要在 post 中发送？
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+参考答案：失败可能发生在任意 Stage，`post { failure }` 能统一收口，避免每个 Stage 重复写通知逻辑；但通知本身也要设置超时并避免再次阻断主故障处理。
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+### 问题 3：健康检查失败后是否一定回滚？
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+参考答案：不一定。先判断是否是应用版本、配置、依赖、流量或监控误报；可回滚的应用版本应回滚，但数据库迁移或外部副作用需要人工处置。

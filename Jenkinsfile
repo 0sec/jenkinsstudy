@@ -1,79 +1,44 @@
 pipeline {
-    agent any
-
-    tools {
-        // These names must exist under Jenkins -> Manage Jenkins -> Tools.
-        maven 'Maven 3.9.2'
+    agent {
+        label 'kubernetes-cli'
     }
 
     options {
-        skipStagesAfterUnstable()
+        timestamps()
         disableConcurrentBuilds()
-        timeout(time: 20, unit: 'MINUTES')
+        timeout(time: 25, unit: 'MINUTES')
+    }
+
+    parameters {
+        string(name: 'IMAGE_REF', defaultValue: 'harbor.devsecops.test/devsecops/learning-web:health-demo', description: '要部署的不可变 tag 或 digest')
+        string(name: 'HEALTH_PATH', defaultValue: '/', description: '通过 Service 检查的 HTTP 路径')
+        string(name: 'NOTIFY_EMAIL', defaultValue: '', description: '可选：email-ext 收件人，留空则只输出通知事件')
     }
 
     environment {
-        HARBOR_REGISTRY = 'harbor.devsecops.test'
-        HARBOR_PROJECT = 'devsecops'
-        IMAGE_NAME = 'my-app'
+        KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-test'
         K8S_NAMESPACE = 'namespace-k8s-lab'
-        K8S_MANIFEST = 'k8s/java-app-job.yaml'
-
-        // Jenkins credentials that must be created before the first run.
-        HARBOR_CREDENTIALS_ID = 'harbor-robot'
-        KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-learning-lab'
+        DEPLOYMENT_NAME = 'sample-app-web'
+        CONTAINER_NAME = 'web'
+        SERVICE_NAME = 'sample-app-web'
+        SERVICE_PORT = '80'
     }
 
     stages {
-        stage('Build and Test') {
-            steps {
-                sh 'mvn -B -ntp clean verify'
-            }
-            post {
-                always {
-                    junit allowEmptyResults: false,
-                          testResults: 'target/surefire-reports/TEST-*.xml'
-                    archiveArtifacts artifacts: 'target/*.jar',
-                                     fingerprint: true
-                }
-            }
-        }
-
-        stage('Prepare Image') {
+        stage('Validate Inputs') {
             steps {
                 script {
-                    def commit = env.GIT_COMMIT ?: 'manual'
-                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${commit.take(12)}"
-                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-                    env.K8S_JOB_NAME = "java-app-${env.BUILD_NUMBER}"
-                    echo "Image: ${env.IMAGE_REF}"
+                    if (!params.IMAGE_REF?.trim() || params.IMAGE_REF.contains('latest')) {
+                        error('IMAGE_REF 不能为空，也不允许使用 latest。')
+                    }
+                    if (!(params.HEALTH_PATH ==~ /^\/[A-Za-z0-9._~:\/??#\-]*$/)) {
+                        error('HEALTH_PATH 必须是相对 HTTP 路径。')
+                    }
                 }
             }
         }
 
-        stage('Build and Push Image') {
-            steps {
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: env.HARBOR_CREDENTIALS_ID,
-                        usernameVariable: 'HARBOR_USER',
-                        passwordVariable: 'HARBOR_PASSWORD'
-                    )
-                ]) {
-                    sh '''
-                        set -eu
-                        printf '%s' "$HARBOR_PASSWORD" | docker login "$HARBOR_REGISTRY" \
-                            --username "$HARBOR_USER" \
-                            --password-stdin
-                        docker build --pull=false --tag "$IMAGE_REF" .
-                        docker push "$IMAGE_REF"
-                        docker logout "$HARBOR_REGISTRY" || true
-                    '''
-                }
-            }
-        }
-
-        stage('Deploy Kubernetes Job') {
+        stage('Deploy and Rollout') {
             steps {
                 withKubeConfig([
                     credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
@@ -81,45 +46,111 @@ pipeline {
                 ]) {
                     sh '''
                         set -eu
-
-                        command -v kubectl
-                        kubectl version --client=true
-                        test -f "$K8S_MANIFEST"
-                        test -n "$IMAGE_REF"
-                        test -n "$K8S_JOB_NAME"
-
-                        sed \
-                            -e "s|__JOB_NAME__|$K8S_JOB_NAME|g" \
-                            -e "s|__K8S_NAMESPACE__|$K8S_NAMESPACE|g" \
-                            -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-                            "$K8S_MANIFEST" > rendered-job.yaml
-
-                        kubectl apply --dry-run=server -f rendered-job.yaml
-                        kubectl apply -f rendered-job.yaml
-
-                        if ! kubectl wait \
-                            --namespace "$K8S_NAMESPACE" \
-                            --for=condition=complete \
-                            "job/$K8S_JOB_NAME" \
-                            --timeout=180s; then
-                            kubectl describe job "$K8S_JOB_NAME" \
-                                --namespace "$K8S_NAMESPACE" || true
-                            kubectl get pods \
-                                --namespace "$K8S_NAMESPACE" \
-                                --selector="job-name=$K8S_JOB_NAME" \
-                                --output=wide || true
-                            kubectl logs \
-                                --namespace "$K8S_NAMESPACE" \
-                                "job/$K8S_JOB_NAME" || true
-                            exit 1
-                        fi
-
-                        kubectl logs \
-                            --namespace "$K8S_NAMESPACE" \
-                            "job/$K8S_JOB_NAME"
+                        kubectl get deployment "$DEPLOYMENT_NAME" --namespace "$K8S_NAMESPACE" >/dev/null
+                        kubectl set image "deployment/$DEPLOYMENT_NAME" \
+                            "$CONTAINER_NAME=$IMAGE_REF" \
+                            --namespace "$K8S_NAMESPACE"
+                        kubectl rollout status "deployment/$DEPLOYMENT_NAME" \
+                            --namespace "$K8S_NAMESPACE" --timeout=180s
                     '''
                 }
             }
+        }
+
+        stage('Service Health Check') {
+            steps {
+                withKubeConfig([
+                    credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
+                    namespace: env.K8S_NAMESPACE
+                ]) {
+                    sh '''
+                        set -eu
+                        command -v curl >/dev/null
+                        local_port=18080
+                        kubectl port-forward \
+                            "service/$SERVICE_NAME" \
+                            "$local_port:$SERVICE_PORT" \
+                            --namespace "$K8S_NAMESPACE" \
+                            > port-forward.log 2>&1 &
+                        port_forward_pid=$!
+                        trap 'kill "$port_forward_pid" >/dev/null 2>&1 || true' EXIT
+
+                        ready=false
+                        for attempt in $(seq 1 20); do
+                            if curl --fail --silent --show-error \
+                                "http://127.0.0.1:${local_port}${HEALTH_PATH}" \
+                                > health-response.txt; then
+                                ready=true
+                                break
+                            fi
+                            sleep 2
+                        done
+
+                        if [ "$ready" != true ]; then
+                            cat port-forward.log || true
+                            kubectl get endpointslice \
+                                --namespace "$K8S_NAMESPACE" \
+                                -l "kubernetes.io/service-name=$SERVICE_NAME" || true
+                            exit 1
+                        fi
+
+                        test -s health-response.txt
+                        echo 'HTTP health check passed.'
+                    '''
+                }
+            }
+        }
+
+        stage('Publish Deployment Evidence') {
+            steps {
+                withKubeConfig([
+                    credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
+                    namespace: env.K8S_NAMESPACE
+                ]) {
+                    sh '''
+                        set -eu
+                        kubectl get deployment,pods,service \
+                            --namespace "$K8S_NAMESPACE" \
+                            --selector="app.kubernetes.io/name=sample-app-web" \
+                            -o wide > deployment-state.txt
+                        kubectl get events --namespace "$K8S_NAMESPACE" \
+                            --sort-by=.lastTimestamp | tail -n 80 > deployment-events.txt || true
+                    '''
+                }
+                archiveArtifacts artifacts: 'health-response.txt,port-forward.log,deployment-state.txt,deployment-events.txt',
+                                 allowEmptyArchive: true,
+                                 fingerprint: true
+            }
+        }
+    }
+
+    post {
+        success {
+            script {
+                echo "通知：健康检查成功，${env.JOB_NAME} #${env.BUILD_NUMBER}，${params.IMAGE_REF}"
+                if (params.NOTIFY_EMAIL?.trim()) {
+                    emailext(
+                        to: params.NOTIFY_EMAIL,
+                        subject: "SUCCESS ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                        body: "健康检查通过。构建地址：${env.BUILD_URL ?: 'n/a'}\n镜像：${params.IMAGE_REF}"
+                    )
+                }
+            }
+        }
+        failure {
+            script {
+                echo "通知：健康检查失败，${env.JOB_NAME} #${env.BUILD_NUMBER}，请查看归档证据和 Pod Events。"
+                if (params.NOTIFY_EMAIL?.trim()) {
+                    emailext(
+                        to: params.NOTIFY_EMAIL,
+                        subject: "FAILURE ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                        body: "健康检查失败。构建地址：${env.BUILD_URL ?: 'n/a'}\n镜像：${params.IMAGE_REF}"
+                    )
+                }
+            }
+        }
+        always {
+            echo "最终构建状态：${currentBuild.currentResult}"
         }
     }
 }
