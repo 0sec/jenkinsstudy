@@ -1,105 +1,42 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 39 安全案例：SAST 源代码安全门禁
 
+## 防护目标
 
+SAST（Static Application Security Testing）在不运行应用的情况下分析源代码，关注：
 
-## Getting started
+- SQL/命令/模板注入；
+- 不安全的反序列化和加密使用；
+- 路径穿越、SSRF 和危险文件操作；
+- 认证、授权和敏感数据处理模式；
+- 不安全的日志输出和错误处理。
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+本案例用 Semgrep 作为示例，规则目录和工具路径由 Agent 管理，不由不可信 MR 随意替换。
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+## 前置条件
 
-## Add your files
+- `security-scanner` Agent 有 `/opt/semgrep/semgrep`；
+- Agent 有受控、版本化的 `/opt/semgrep/rules/java` 规则集；
+- Script Path：`jenkins/05-enterprise-cases/43-sast-code-gate/Jenkinsfile`；
+- 规则集更新经过安全团队评审，不能每次构建临时从未知网络下载。
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## 企业最佳实践
 
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
-```
+- PR 阶段运行快速规则，主干运行完整规则；
+- 结果按新问题和历史已接受问题区分；
+- 高危规则阻断，误报必须有代码位置、规则、责任人和期限；
+- SARIF/JSON 报告上传到安全平台，不能只留在 Jenkins 日志；
+- SAST 不能替代 DAST、SCA、Secret Scan 和人工代码评审；
+- 对生成代码、测试代码和第三方代码配置合理排除范围并记录原因。
 
-## Integrate with your tools
+## 故障练习
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+1. 引入一个明显的危险字符串拼接 SQL 示例，观察 SAST 阻断。
+2. 把规则路径改成不存在的位置，区分工具配置失败和代码发现问题。
+3. 创建一个误报例外，要求加到期时间和评审人，而不是直接关闭整个规则。
+4. 让 MR 只运行快速规则，main 分支运行完整规则。
 
-## Collaborate with your team
+## 思考题
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+### 问题 1：为什么 SAST 结果不能单独作为发布依据？
 
-## Test and Deploy
-
-Use the built-in continuous integration in GitLab.
-
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
-
-***
-
-# Editing this README
-
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+参考答案：静态规则存在覆盖范围和误报/漏报限制；依赖漏洞、运行时配置、真实流量和业务逻辑仍需 SCA、DAST、IaC、测试和人工评审共同判断。
