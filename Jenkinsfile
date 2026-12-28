@@ -1,125 +1,146 @@
 pipeline {
     agent any
 
-    tools {
-        // These names must exist under Jenkins -> Manage Jenkins -> Tools.
-        maven 'Maven 3.9.2'
+    options {
+        skipDefaultCheckout(true)
+        timestamps()
+        timeout(time: 15, unit: 'MINUTES')
     }
 
-    options {
-        skipStagesAfterUnstable()
-        disableConcurrentBuilds()
-        timeout(time: 20, unit: 'MINUTES')
+    parameters {
+        string(name: 'IMAGE_TAG', defaultValue: '', description: '演示 params 和环境变量的差异')
+        choice(name: 'DEPLOY_ENV', choices: ['dev', 'test', 'prod'], description: '演示 choice 参数')
+        booleanParam(name: 'SHOW_CREDENTIAL_SCOPE', defaultValue: false, description: '创建 example-api-token 后再打开')
     }
 
     environment {
-        HARBOR_REGISTRY = 'harbor.devsecops.test'
-        HARBOR_PROJECT = 'devsecops'
-        IMAGE_NAME = 'my-app'
-        K8S_NAMESPACE = 'namespace-k8s-lab'
-        K8S_MANIFEST = 'k8s/java-app-job.yaml'
-
-        // Jenkins credentials that must be created before the first run.
-        HARBOR_CREDENTIALS_ID = 'harbor-robot'
-        KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-learning-lab'
+        APP_NAME = 'jenkins-variable-lab'
+        STATIC_ENV = 'defined-by-environment-block'
     }
 
     stages {
-        stage('Build and Test') {
+        stage('Checkout') {
             steps {
-                sh 'mvn -B -ntp clean verify'
-            }
-            post {
-                always {
-                    junit allowEmptyResults: false,
-                          testResults: 'target/surefire-reports/TEST-*.xml'
-                    archiveArtifacts artifacts: 'target/*.jar',
-                                     fingerprint: true
-                }
+                deleteDir()
+                checkout scm
             }
         }
 
-        stage('Prepare Image') {
+        stage('Built-in Pipeline Variables') {
             steps {
                 script {
-                    def commit = env.GIT_COMMIT ?: 'manual'
-                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${commit.take(12)}"
-                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-                    env.K8S_JOB_NAME = "java-app-${env.BUILD_NUMBER}"
-                    echo "Image: ${env.IMAGE_REF}"
+                    def names = [
+                        'BUILD_NUMBER', 'BUILD_ID', 'BUILD_TAG', 'BUILD_URL',
+                        'JOB_NAME', 'JOB_BASE_NAME', 'JOB_URL', 'RUN_DISPLAY_URL',
+                        'NODE_NAME', 'NODE_LABELS', 'EXECUTOR_NUMBER',
+                        'WORKSPACE', 'WORKSPACE_TMP', 'JENKINS_URL'
+                    ]
+                    names.each { name ->
+                        echo "${name}=${env[name] ?: '<empty-or-plugin-dependent>'}"
+                    }
                 }
             }
         }
 
-        stage('Build and Push Image') {
+        stage('Parameters and Derived Variables') {
+            steps {
+                script {
+                    def requestedTag = params.IMAGE_TAG?.trim()
+                    env.EFFECTIVE_TAG = requestedTag ?: "${env.BUILD_NUMBER}-manual"
+                    env.EFFECTIVE_SCOPE = params.DEPLOY_ENV
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.EFFECTIVE_SCOPE} ${env.EFFECTIVE_TAG}"
+                    currentBuild.description = "app=${env.APP_NAME}; branch=${env.BRANCH_NAME ?: 'n/a'}"
+
+                    echo "params.IMAGE_TAG=${params.IMAGE_TAG ?: '<empty>'}"
+                    echo "params.DEPLOY_ENV=${params.DEPLOY_ENV}"
+                    echo "params.SHOW_CREDENTIAL_SCOPE=${params.SHOW_CREDENTIAL_SCOPE}"
+                    echo "env.EFFECTIVE_TAG=${env.EFFECTIVE_TAG}"
+                    echo "env.EFFECTIVE_SCOPE=${env.EFFECTIVE_SCOPE}"
+                }
+            }
+        }
+
+        stage('SCM and Multibranch Variables') {
+            steps {
+                script {
+                    def names = [
+                        'GIT_COMMIT', 'GIT_BRANCH', 'GIT_URL',
+                        'GIT_PREVIOUS_COMMIT', 'GIT_PREVIOUS_SUCCESSFUL_COMMIT',
+                        'BRANCH_NAME', 'CHANGE_ID', 'CHANGE_TARGET', 'CHANGE_BRANCH',
+                        'CHANGE_URL', 'CHANGE_TITLE', 'CHANGE_AUTHOR',
+                        'CHANGE_AUTHOR_DISPLAY_NAME', 'TAG_NAME', 'TAG_TIMESTAMP'
+                    ]
+                    names.each { name ->
+                        echo "${name}=${env[name] ?: '<empty-or-plugin-dependent>'}"
+                    }
+                }
+            }
+        }
+
+        stage('Workspace and Shell Variables') {
+            steps {
+                script {
+                    def temporaryDirectory = pwd(tmp: true)
+                    echo "pwd()=${pwd()}"
+                    echo "pwd(tmp: true)=${temporaryDirectory}"
+                    echo "env.WORKSPACE=${env.WORKSPACE}"
+                    echo "env.STATIC_ENV=${env.STATIC_ENV}"
+                }
+                script {
+                    if (isUnix()) {
+                        sh '''
+                            set -eu
+                            printf 'shell BUILD_NUMBER=%s\\n' "$BUILD_NUMBER"
+                            printf 'shell EFFECTIVE_TAG=%s\\n' "$EFFECTIVE_TAG"
+                        '''
+                    } else {
+                        powershell '''
+                            Write-Output "powershell BUILD_NUMBER=$env:BUILD_NUMBER"
+                            Write-Output "powershell EFFECTIVE_TAG=$env:EFFECTIVE_TAG"
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Credentials Scope') {
+            when {
+                expression { return params.SHOW_CREDENTIAL_SCOPE }
+            }
             steps {
                 withCredentials([
-                    usernamePassword(
-                        credentialsId: env.HARBOR_CREDENTIALS_ID,
-                        usernameVariable: 'HARBOR_USER',
-                        passwordVariable: 'HARBOR_PASSWORD'
-                    )
+                    string(credentialsId: 'example-api-token', variable: 'API_TOKEN')
                 ]) {
                     sh '''
                         set -eu
-                        printf '%s' "$HARBOR_PASSWORD" | docker login "$HARBOR_REGISTRY" \
-                            --username "$HARBOR_USER" \
-                            --password-stdin
-                        docker build --pull=false --tag "$IMAGE_REF" .
-                        docker push "$IMAGE_REF"
-                        docker logout "$HARBOR_REGISTRY" || true
+                        test -n "$API_TOKEN"
+                        echo 'API_TOKEN 已绑定；本实验不打印 Secret 值。'
                     '''
                 }
             }
         }
 
-        stage('Deploy Kubernetes Job') {
+        stage('Current Build State') {
             steps {
-                withKubeConfig([
-                    credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
-                    namespace: env.K8S_NAMESPACE
-                ]) {
-                    sh '''
-                        set -eu
-
-                        command -v kubectl
-                        kubectl version --client=true
-                        test -f "$K8S_MANIFEST"
-                        test -n "$IMAGE_REF"
-                        test -n "$K8S_JOB_NAME"
-
-                        sed \
-                            -e "s|__JOB_NAME__|$K8S_JOB_NAME|g" \
-                            -e "s|__K8S_NAMESPACE__|$K8S_NAMESPACE|g" \
-                            -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-                            "$K8S_MANIFEST" > rendered-job.yaml
-
-                        kubectl apply --dry-run=server -f rendered-job.yaml
-                        kubectl apply -f rendered-job.yaml
-
-                        if ! kubectl wait \
-                            --namespace "$K8S_NAMESPACE" \
-                            --for=condition=complete \
-                            "job/$K8S_JOB_NAME" \
-                            --timeout=180s; then
-                            kubectl describe job "$K8S_JOB_NAME" \
-                                --namespace "$K8S_NAMESPACE" || true
-                            kubectl get pods \
-                                --namespace "$K8S_NAMESPACE" \
-                                --selector="job-name=$K8S_JOB_NAME" \
-                                --output=wide || true
-                            kubectl logs \
-                                --namespace "$K8S_NAMESPACE" \
-                                "job/$K8S_JOB_NAME" || true
-                            exit 1
-                        fi
-
-                        kubectl logs \
-                            --namespace "$K8S_NAMESPACE" \
-                            "job/$K8S_JOB_NAME"
-                    '''
+                script {
+                    echo "currentBuild.currentResult=${currentBuild.currentResult}"
+                    echo "currentBuild.result=${currentBuild.result ?: '<null-until-finished>'}"
+                    echo "currentBuild.number=${currentBuild.number}"
+                    echo "currentBuild.displayName=${currentBuild.displayName}"
+                    echo "currentBuild.description=${currentBuild.description}"
+                    echo "currentBuild.duration=${currentBuild.duration}"
+                    echo "currentBuild.durationString=${currentBuild.durationString}"
+                    echo "previousBuild=${currentBuild.previousBuild?.number ?: '<none>'}"
+                    echo "previousSuccessfulBuild=${currentBuild.previousSuccessfulBuild?.number ?: '<none>'}"
                 }
             }
+        }
+    }
+
+    post {
+        always {
+            echo "post.currentResult=${currentBuild.currentResult}"
+            echo "post.BUILD_TAG=${env.BUILD_TAG}"
         }
     }
 }
