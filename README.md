@@ -1,105 +1,90 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 32 企业案例：多分支和 MR 构建门禁
 
+## 业务目标
 
+一个仓库只维护一份 Jenkinsfile，由 Multibranch Pipeline 自动为 feature、MR、主干和 Tag 创建子任务。不同来源执行不同门禁：
 
-## Getting started
+```text
+feature branch / MR
+  → checkout
+  → 编译、单元测试
+  → JUnit 报告
+  → 不访问发布凭据、不部署生产
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+main / devsecops
+  → 完整 CI
+  → 可进入制品发布
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+release tag
+  → 完整 CI
+  → 可进入 Release 制品审批
 ```
 
-## Integrate with your tools
+## Jenkins 配置
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+创建 **Multibranch Pipeline**，配置 GitLab Branch Source：
 
-## Collaborate with your team
+- 仓库 URL 和读取凭据；
+- Branch Discovery 和 Merge Request Discovery；
+- Script Path：`jenkins/05-enterprise-cases/36-multibranch-maven-build/Jenkinsfile`；
+- GitLab Webhook 指向 Jenkins 的分支/MR 触发端点；
+- 定期分支索引作为 Webhook 丢失时的兜底。
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+Agent 需要 JDK 17、Maven 和 Git。本案例不需要 Nexus、Harbor 或 Kubernetes 凭据。
 
-## Test and Deploy
+## Jenkinsfile 关键点
 
-Use the built-in continuous integration in GitLab.
+### `BRANCH_NAME`、`CHANGE_ID` 和 `TAG_NAME`
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+Multibranch Pipeline 会注入这些环境变量：
 
-***
+| 变量 | 典型值 | 用途 |
+|---|---|---|
+| `BRANCH_NAME` | `feature/login`、`main` | 分支判断 |
+| `CHANGE_ID` | `123` | MR/PR 判断 |
+| `CHANGE_TARGET` | `main` | MR 目标分支 |
+| `TAG_NAME` | `v1.2.0` | Tag 构建判断 |
 
-# Editing this README
+`when { changeRequest() }` 比手工解析 `CHANGE_ID` 更清晰；`when { buildingTag() }` 专门匹配 Tag 构建。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+### 为什么 MR 不应该拿生产凭据
 
-## Suggestions for a good README
+MR 的 Jenkinsfile 可能来自不可信分支。即使 GitLab 代码评审可信，也不应让任意 MR 直接读取 Nexus 发布密码、Docker Socket 或生产 kubeconfig。因此本案例的 MR 阶段只执行源码 checkout、编译和测试。
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+## 练习任务
 
-## Name
-Choose a self-explaining name for your project.
+1. 创建 `feature/demo` 分支，观察 Multibranch 是否自动创建子任务。
+2. 创建一个 MR，确认 `PR Gate` 执行而 `Mainline Handoff` 不执行。
+3. 合并到 `devsecops`，确认主干阶段执行。
+4. 创建 `v0.0.1-test` Tag，确认 `Tag Handoff` 执行。
+5. 在 feature 分支恶意增加一个读取凭据的步骤，讨论 Jenkins Folder、Trusted Library 和受保护凭据如何阻止越权。
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+## 常见问题
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+| 现象 | 排查方向 |
+|---|---|
+| 分支没有自动出现 | Branch indexing、Webhook、GitLab API 权限 |
+| MR 没有触发 | Merge Request Discovery、Webhook 事件类型、源/目标项目配置 |
+| 所有分支都执行发布 | 检查是否把发布步骤放在 `when` 之外 |
+| Tag 构建没有生成 | Tag Discovery、Tag webhook 和 Script Path |
+| MR 能读取生产凭据 | 立即停用凭据并检查 Folder/Job 权限；不要依赖 Jenkinsfile 自我约束 |
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+## 思考题与参考答案
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+### 问题 1：为什么不为每个分支复制一个 Jenkins Job？
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+参考答案：Multibranch Pipeline 根据仓库分支自动创建和清理子任务，减少配置漂移，并让 Jenkinsfile 与源码版本一起评审。
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+### 问题 2：为什么 Release 制品更适合由 Tag 触发？
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+参考答案：Tag 是明确的版本意图和审计点，比任意分支构建更适合触发不可覆盖的 Release 制品发布。
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+### 问题 3：MR 构建通过是否代表可以部署生产？
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+参考答案：不代表。MR 只证明当前变更通过了规定的 CI 门禁，生产还需要合并、版本、审批、制品完整性和环境健康检查。
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+## 关联案例
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- `../28-gitlab-maven-ci/`：Maven 基础 CI
+- `../35-nexus-maven-publish/`：发布 Snapshot 制品
+- `../38-nexus-test-release-promotion/`：测试和 Release 制品流程

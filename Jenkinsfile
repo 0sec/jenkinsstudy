@@ -1,125 +1,88 @@
 pipeline {
-    agent any
-
-    tools {
-        // These names must exist under Jenkins -> Manage Jenkins -> Tools.
-        maven 'Maven 3.9.2'
+    agent {
+        label 'linux'
     }
 
     options {
-        skipStagesAfterUnstable()
+        skipDefaultCheckout(true)
         disableConcurrentBuilds()
+        timestamps()
         timeout(time: 20, unit: 'MINUTES')
     }
 
     environment {
-        HARBOR_REGISTRY = 'harbor.devsecops.test'
-        HARBOR_PROJECT = 'devsecops'
-        IMAGE_NAME = 'my-app'
-        K8S_NAMESPACE = 'namespace-k8s-lab'
-        K8S_MANIFEST = 'k8s/java-app-job.yaml'
-
-        // Jenkins credentials that must be created before the first run.
-        HARBOR_CREDENTIALS_ID = 'harbor-robot'
-        KUBECONFIG_CREDENTIALS_ID = 'kubeconfig-learning-lab'
+        APP_DIR = 'devsecops-pipeline/java-app'
     }
 
     stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                checkout scm
+            }
+        }
+
+        stage('Branch Context') {
+            steps {
+                echo "BRANCH_NAME=${env.BRANCH_NAME ?: 'not-multibranch'}"
+                echo "CHANGE_ID=${env.CHANGE_ID ?: 'not-a-change-request'}"
+                echo "CHANGE_TARGET=${env.CHANGE_TARGET ?: 'n/a'}"
+                echo "TAG_NAME=${env.TAG_NAME ?: 'n/a'}"
+            }
+        }
+
+        stage('Tool Check') {
+            steps {
+                sh 'java -version && mvn -version'
+            }
+        }
+
         stage('Build and Test') {
             steps {
-                sh 'mvn -B -ntp clean verify'
-            }
-            post {
-                always {
-                    junit allowEmptyResults: false,
-                          testResults: 'target/surefire-reports/TEST-*.xml'
-                    archiveArtifacts artifacts: 'target/*.jar',
-                                     fingerprint: true
+                dir(env.APP_DIR) {
+                    sh 'mvn -B -ntp clean verify'
                 }
             }
         }
 
-        stage('Prepare Image') {
+        stage('PR Gate') {
+            when {
+                changeRequest()
+            }
             steps {
-                script {
-                    def commit = env.GIT_COMMIT ?: 'manual'
-                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${commit.take(12)}"
-                    env.IMAGE_REF = "${env.HARBOR_REGISTRY}/${env.HARBOR_PROJECT}/${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-                    env.K8S_JOB_NAME = "java-app-${env.BUILD_NUMBER}"
-                    echo "Image: ${env.IMAGE_REF}"
-                }
+                echo '当前是 MR/PR：只做构建和测试，不访问发布凭据，不部署环境。'
             }
         }
 
-        stage('Build and Push Image') {
-            steps {
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: env.HARBOR_CREDENTIALS_ID,
-                        usernameVariable: 'HARBOR_USER',
-                        passwordVariable: 'HARBOR_PASSWORD'
-                    )
-                ]) {
-                    sh '''
-                        set -eu
-                        printf '%s' "$HARBOR_PASSWORD" | docker login "$HARBOR_REGISTRY" \
-                            --username "$HARBOR_USER" \
-                            --password-stdin
-                        docker build --pull=false --tag "$IMAGE_REF" .
-                        docker push "$IMAGE_REF"
-                        docker logout "$HARBOR_REGISTRY" || true
-                    '''
+        stage('Mainline Handoff') {
+            when {
+                anyOf {
+                    branch 'main'
+                    branch 'devsecops'
                 }
+            }
+            steps {
+                echo '主干构建通过，可以进入 Nexus/Harbor 发布或下游部署流水线。'
             }
         }
 
-        stage('Deploy Kubernetes Job') {
-            steps {
-                withKubeConfig([
-                    credentialsId: env.KUBECONFIG_CREDENTIALS_ID,
-                    namespace: env.K8S_NAMESPACE
-                ]) {
-                    sh '''
-                        set -eu
-
-                        command -v kubectl
-                        kubectl version --client=true
-                        test -f "$K8S_MANIFEST"
-                        test -n "$IMAGE_REF"
-                        test -n "$K8S_JOB_NAME"
-
-                        sed \
-                            -e "s|__JOB_NAME__|$K8S_JOB_NAME|g" \
-                            -e "s|__K8S_NAMESPACE__|$K8S_NAMESPACE|g" \
-                            -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-                            "$K8S_MANIFEST" > rendered-job.yaml
-
-                        kubectl apply --dry-run=server -f rendered-job.yaml
-                        kubectl apply -f rendered-job.yaml
-
-                        if ! kubectl wait \
-                            --namespace "$K8S_NAMESPACE" \
-                            --for=condition=complete \
-                            "job/$K8S_JOB_NAME" \
-                            --timeout=180s; then
-                            kubectl describe job "$K8S_JOB_NAME" \
-                                --namespace "$K8S_NAMESPACE" || true
-                            kubectl get pods \
-                                --namespace "$K8S_NAMESPACE" \
-                                --selector="job-name=$K8S_JOB_NAME" \
-                                --output=wide || true
-                            kubectl logs \
-                                --namespace "$K8S_NAMESPACE" \
-                                "job/$K8S_JOB_NAME" || true
-                            exit 1
-                        fi
-
-                        kubectl logs \
-                            --namespace "$K8S_NAMESPACE" \
-                            "job/$K8S_JOB_NAME"
-                    '''
-                }
+        stage('Tag Handoff') {
+            when {
+                buildingTag()
             }
+            steps {
+                echo "Tag ${env.TAG_NAME} 构建通过，可进入 Release 制品流程。"
+            }
+        }
+    }
+
+    post {
+        always {
+            junit allowEmptyResults: true,
+                  testResults: "${env.APP_DIR}/target/surefire-reports/TEST-*.xml"
+            archiveArtifacts artifacts: "${env.APP_DIR}/target/*.jar",
+                             allowEmptyArchive: true,
+                             fingerprint: true
         }
     }
 }
