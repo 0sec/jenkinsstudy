@@ -1,105 +1,76 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 场景 01：基础 CI——构建、测试和报告
 
+## 学习目标
 
+这一关只做持续集成，不构建镜像、不访问 Harbor、不连接 Kubernetes。完成后应能解释：
 
-## Getting started
+- Jenkins 如何从 SCM checkout 源码；
+- `mvn clean verify` 为什么同时包含编译和测试；
+- JUnit XML 如何显示在 Jenkins 测试报告中；
+- 为什么构建产物要归档并保留 fingerprint。
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## 前置条件
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+- Jenkins Agent 安装 JDK 17 和 Maven；
+- Pipeline、Git、JUnit 相关插件可用；
+- 将任务的 Script Path 设置为 `jenkins/07-capstone/52-learning-lab-scenarios/53-basic-ci/Jenkinsfile`；
+- SCM checkout 的仓库根目录中存在 `devsecops-pipeline/java-app`。
 
-## Add your files
+本场景不需要 Harbor 凭据、不需要 Docker、不需要 kubeconfig，适合第一堂课使用。
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## 执行流程
 
+```text
+Checkout
+   ↓
+Preflight：检查 JDK、Maven 和 pom.xml
+   ↓
+Build and Test：mvn clean verify
+   ↓
+Post：发布 JUnit 报告，归档 JAR
 ```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
-```
 
-## Integrate with your tools
+运行后在 Jenkins 中查看：
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+1. `Build and Test` 控制台，确认测试数量和结果；
+2. 测试报告页面，确认 JUnit 报告被识别；
+3. 构建的 Artifacts，确认 JAR 已归档；
+4. 构建描述中是否能追溯到对应构建。
 
-## Collaborate with your team
+## 教师讲解
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+### 为什么显式 checkout
 
-## Test and Deploy
+`skipDefaultCheckout(true)` 关闭默认 checkout，`checkout scm` 明确表达“源码来自任务配置的 SCM”。教学阶段这样更容易观察工作区；实际项目也可以使用 Jenkins 默认 checkout。
 
-Use the built-in continuous integration in GitLab.
+### 为什么测试报告放在 `post { always }`
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+测试失败时也要收集报告。若把 `junit` 只放在正常步骤中，失败构建往往只剩一段错误日志，学习者无法从报告查看失败用例。
 
-***
+### 为什么归档 JAR
 
-# Editing this README
+归档是 Jenkins 构建记录中的结果快照，适合教学和短期追溯。生产环境通常还会把 JAR 推送到 Nexus、Harbor 或其他制品库；不要把 Jenkins 构建目录当成长期制品仓库。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+## 故障练习
 
-## Suggestions for a good README
+1. 暂时把 `HelloController` 的返回值改错，观察测试失败时 JUnit 报告是否仍然生成。
+2. 把 `mvn` 从 Agent 的 PATH 中移除，观察 `Preflight` 如何区分“环境问题”和“代码测试失败”。
+3. 删除 `target/surefire-reports` 后重新运行，理解 `allowEmptyResults: false` 为什么会让报告缺失成为问题。
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+## 思考题与参考答案
 
-## Name
-Choose a self-explaining name for your project.
+### 问题 1：Checkout 失败时为什么没有测试报告？
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+参考答案：源码尚未进入工作区，Maven 没有执行，也就不会产生 JUnit XML。此时应该检查 SCM 地址、分支和凭据，而不是排查测试代码。
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+### 问题 2：测试通过是否等于应用可以部署？
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+参考答案：不等于。测试只覆盖已编写的行为；镜像构建、配置、权限、网络、资源和 Kubernetes 探针仍可能失败。
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+### 问题 3：为什么这个场景不直接构建 Docker 镜像？
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+参考答案：教学上先分离 CI 和制品发布两个概念。先证明源码质量门禁工作，再在场景 02 引入容器工具和 Harbor 权限，故障范围更小。
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+## 清理
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+本场景只产生 Jenkins 构建记录和归档物。删除旧构建记录时遵循 Jenkins 的保留策略，不需要删除 Kubernetes 资源。
