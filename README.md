@@ -1,105 +1,84 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 35 企业黄金流水线模板：把 CI/CD 最佳实践串起来
 
+## 定位
 
+这个案例不是替代前面的专题案例，而是把企业常见控制点组合成一条可审查的模板：
 
-## Getting started
-
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```text
+受控 checkout
+  → 分支/环境上下文校验
+  → Maven 构建与测试 + 安全扫描并行
+  → JAR 和 build evidence 归档
+  → 生产审批
+  → GitOps/受控部署交接
+  → JUnit、状态、URL 和失败证据
 ```
 
-## Integrate with your tools
+Script Path：
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+```text
+jenkins/05-enterprise-cases/39-enterprise-golden-pipeline/Jenkinsfile
+```
 
-## Collaborate with your team
+## 这个模板刻意不做什么
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+- 不在 Jenkinsfile 中写生产密码；
+- 不允许任意 feature 分支进入生产；
+- 不直接执行生产 `kubectl apply`；
+- 不把回滚成功伪装成候选版本发布成功；
+- 不把完整环境变量、日志或 Secret 作为制品归档；
+- 不把构建、测试、扫描、审批和部署结果混成一个无证据的 `echo`。
 
-## Test and Deploy
+实际部署可以接入：
 
-Use the built-in continuous integration in GitLab.
+- `../30-kubernetes-direct-deploy`：测试环境直接部署；
+- `../37-kubernetes-failed-deploy-rollback`：失败回滚；
+- `../32-gitops-argocd`：生产 GitOps；
+- `../34-multi-environment-release`：多环境审批。
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## 关键最佳实践
 
-***
+### 1. 全局资源保护
 
-# Editing this README
+`timeout`、`disableConcurrentBuilds`、`buildDiscarder` 和 `timestamps` 解决的是流水线资源、并发污染、历史膨胀和排障可读性问题。生产 Job 不应无限等待或无限保留日志。
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+### 2. 并行但不绕过门禁
 
-## Suggestions for a good README
+Maven 测试和 Trivy 扫描可以并行缩短反馈时间，但两者都必须完成，后续制品归档和生产审批才能继续。并行适合相互独立的检查，不适合有顺序副作用的数据库、发布和回滚步骤。
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+### 3. 构建证据
 
-## Name
-Choose a self-explaining name for your project.
+`build-evidence.txt` 记录 Job、构建号、分支、Commit 和目标环境；实际企业应继续加入 JDK/Maven 版本、依赖锁定摘要、SBOM、扫描结果 URL、审批人和制品 digest。
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+### 4. 发布权限分离
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+本模板只做交接。生产部署由 GitOps 或受控发布 Job 完成，避免所有构建 Job 都拥有生产 kubeconfig。审批是流程控制，Jenkins RBAC、Folder 权限、凭据权限和 Argo CD Project 才是安全边界。
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+## 运行前配置
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+- Agent 标签 `linux`；
+- JDK 17、Maven；
+- 如果 `RUN_SECURITY_SCAN=true`，Agent 需要 `/opt/trivy/trivy`；
+- 生产测试时把 `BRANCH_NAME`/`TAG_NAME` 配置为受信任分支或 Tag；
+- `submitter 'release-manager'` 替换为真实 Jenkins 用户组；
+- 真实企业使用通知、制品、监控和部署插件时，先在隔离 Jenkins 验证版本兼容性。
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+## 练习任务
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+1. 删除 Maven 环境，观察 Context and Tool Check 如何快速失败。
+2. 让 Trivy 发现 HIGH 风险，观察并行阶段和报告归档行为。
+3. 从 feature 分支选择 `prod`，确认分支门禁阻断。
+4. 生产审批拒绝或超时，观察构建结果和证据。
+5. 将 Deployment Handoff 接到 GitOps 提交，并把 Argo CD Sync/Health 结果写入构建描述。
+6. 在 `post` 中接入企业通知，要求通知包含 Build URL、Commit、环境、候选制品和失败 Stage。
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+## 生产化改造清单
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- [ ] 将 Trivy 文件扫描扩展为镜像扫描、SBOM 和签名验证；
+- [ ] 接入 SonarQube `waitForQualityGate`；
+- [ ] 将测试制品晋级为 Release 制品，不重新构建；
+- [ ] 接入 Prometheus/SLO 发布后验证；
+- [ ] 接入 ITSM 变更单和 ChatOps 通知；
+- [ ] 将数据库迁移作为独立、可审计、可回滚的步骤；
+- [ ] 为 Shared Library 和 Jenkinsfile 添加 Linter/Pipeline Unit 测试；
+- [ ] 在隔离 Jenkins 中验证插件、Agent、凭据、恢复和回滚。
