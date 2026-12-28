@@ -1,105 +1,58 @@
-<<<<<<< HEAD
-# jenkins
-=======
-# gitlab
->>>>>>> 05431c9 (初始化项目)
+# 02 Declarative Pipeline 与 Scripted Pipeline
 
+## 核心区别
 
+Jenkins 支持两种 Pipeline 语法。Declarative 更结构化、更适合团队统一规范；Scripted 以 Groovy 为基础，灵活性更高，但更容易把流程写成难以审计的程序。
 
-## Getting started
+| 对比项 | Declarative | Scripted |
+|---|---|---|
+| 外层结构 | 必须是 `pipeline {}` | 通常从 `node {}` 开始 |
+| 约束 | 强，语法错误更容易提前发现 | 弱，几乎可以写任意 Groovy |
+| 可读性 | 适合标准 CI/CD | 适合复杂动态流程 |
+| 门禁能力 | `when`、`post`、`matrix`、`input` 更直观 | 需要自己编排 |
+| 推荐场景 | 企业公共模板、业务流水线 | 少量复杂动态流程或遗留项目 |
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## Declarative 示例
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-<<<<<<< HEAD
-git remote add origin http://localhost:8929/root/jenkins.git
-=======
-git remote add origin http://localhost:8929/root/gitlab.git
->>>>>>> 05431c9 (初始化项目)
-git branch -M main
-git push -uf origin main
+```groovy
+pipeline {
+    agent any
+    stages {
+        stage('Build') {
+            steps { sh 'make build' }
+        }
+    }
+}
 ```
 
-## Integrate with your tools
+## Scripted 示例
 
-<<<<<<< HEAD
-* [Set up project integrations](http://localhost:8929/root/jenkins/-/settings/integrations)
-=======
-* [Set up project integrations](http://localhost:8929/root/gitlab/-/settings/integrations)
->>>>>>> 05431c9 (初始化项目)
+```groovy
+node('linux') {
+    stage('Build') {
+        sh 'make build'
+    }
+}
+```
 
-## Collaborate with your team
+## `script` 的正确定位
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+Declarative 中可以使用 `script {}` 临时进入 Groovy 脚本模式，但它应该只承担少量动态判断、参数计算或循环。不要把整个 Pipeline 都包在 `script` 中，否则会失去 Declarative 的结构校验、可视化和标准门禁能力。
 
-## Test and Deploy
+## 企业选择建议
 
-Use the built-in continuous integration in GitLab.
+- 新项目优先 Declarative。
+- 跨项目逻辑放到 Shared Library，而不是在每个 Jenkinsfile 中复制 Scripted 代码。
+- 复杂逻辑尽量放在版本化的 Shell/Python/PowerShell 脚本中。
+- 对不可信分支和 PR，禁止调用拥有生产权限的受信任脚本。
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## 练习任务
 
-***
+1. 分别运行本目录的 Declarative 和 Scripted 示例。
+2. 在 Declarative 中加入 `script {}` 计算镜像 Tag。
+3. 把动态逻辑移到 `vars/` Shared Library，比较维护成本。
 
-# Editing this README
+## 官方资料
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- https://www.jenkins.io/doc/book/pipeline/syntax/
+- https://www.jenkins.io/doc/book/pipeline/shared-libraries/
